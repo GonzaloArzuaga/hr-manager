@@ -12,13 +12,8 @@ export default function Login() {
   async function handleSubmit(event) {
     event.preventDefault();
     const formData = new FormData(event.currentTarget);
-    const cuil = String(formData.get("cuil")).replace(/\D/g, "");
+    const cuil = String(formData.get("cuil"));
     const password = String(formData.get("password"));
-
-    if (cuil.length !== 11) {
-      setNotice("El CUIL tiene 11 dígitos. Escribilo sin puntos ni guiones.");
-      return;
-    }
 
     setSubmitting(true);
     setNotice("");
@@ -65,7 +60,7 @@ export default function Login() {
                 className="mb-1.5 block text-[0.625rem] font-semibold text-slate-700"
                 htmlFor="cuil"
               >
-                CUIL
+                CUIL/CUIT
               </label>
               <input
                 autoComplete="username"
@@ -74,16 +69,22 @@ export default function Login() {
                 inputMode="numeric"
                 maxLength={13}
                 name="cuil"
-                onChange={() => setNotice("")}
-                pattern="[0-9.\-\s]*"
+                onChange={(event) => {
+                  setNotice("");
+                  // Mensaje nativo del navegador, igual que el de campo obligatorio.
+                  const { value } = event.currentTarget;
+                  event.currentTarget.setCustomValidity(
+                    /\D/.test(value)
+                      ? "Ingresá el CUIL/CUIT sin puntos ni guiones. Ejemplo: 20123456789"
+                      : value && value.length !== 11
+                        ? "El CUIL/CUIT tiene 11 dígitos. Ejemplo: 20123456789"
+                        : "",
+                  );
+                }}
                 placeholder="20123456789"
                 required
                 type="text"
               />
-              <p className="mt-1 text-[0.5625rem] leading-relaxed text-slate-500">
-                Son 11 dígitos, sin puntos ni guiones. La cuenta de la empresa
-                ingresa con su CUIT.
-              </p>
             </div>
             <div>
               <label
