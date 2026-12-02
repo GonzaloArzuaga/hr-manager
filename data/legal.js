@@ -118,3 +118,86 @@ export function hasMinimumHiringAge(birthDate, hireDate) {
   if (!born || !hired) return true;
   return hired >= addMonths(born, MIN_HIRING_AGE * 12);
 }
+
+// --------------------------------------------------------------------------
+// Ley 27.802 de Modernización Laboral, publicada el 6 de marzo de 2026
+// --------------------------------------------------------------------------
+// Reemplazó el artículo 154: el aviso del empleador bajó de 45 a 30 días y
+// las vacaciones se pueden fraccionar en tramos de al menos 7 días corridos.
+// También modificó el 198, que exige 12 horas de descanso entre jornadas y
+// 35 horas de descanso semanal.
+
+// Tramo mínimo de las vacaciones fraccionadas.
+export const VACATION_MIN_BLOCK = 7;
+
+// Días con que el empleador debe notificar el inicio de las vacaciones.
+export const VACATION_EMPLOYER_NOTICE = 30;
+
+// Horas mínimas de descanso entre el fin de una jornada y el inicio de la
+// siguiente, y de descanso semanal.
+export const MIN_REST_BETWEEN_SHIFTS = 12;
+export const MIN_WEEKLY_REST = 35;
+
+// Mínimo de francos por semana. Con cero no hay forma de llegar a las 35
+// horas de descanso semanal.
+export const MIN_WEEKLY_DAYS_OFF = 1;
+
+// Dígito verificador del CUIL y del CUIT. Es la misma cuenta que hace la base
+// de datos; acá sirve para avisar en el formulario antes de enviar nada.
+const PESOS_CUIL = [5, 4, 3, 2, 7, 6, 5, 4, 3, 2];
+
+export function cuilValido(valor) {
+  const cuil = String(valor ?? "").replace(/\D/g, "");
+  if (!/^\d{11}$/.test(cuil)) return false;
+  const suma = PESOS_CUIL.reduce(
+    (total, peso, indice) => total + Number(cuil[indice]) * peso,
+    0,
+  );
+  const resto = 11 - (suma % 11);
+  // Un verificador de diez no existe: ese número no es válido.
+  if (resto === 10) return false;
+  const digito = resto === 11 ? 0 : resto;
+  return digito === Number(cuil[10]);
+}
+
+// ¿El período cae fuera del 1 de octubre al 30 de abril? Con la Ley 27.802 se
+// pueden acordar otras fechas, así que esto avisa, no impide.
+export function vacationOutsideSeason(startDate, endDate) {
+  const inicio = parseDate(startDate);
+  const fin = parseDate(endDate);
+  if (!inicio || !fin) return false;
+  const fueraDeEpoca = (fecha) => {
+    const mes = fecha.getMonth() + 1;
+    return mes >= 5 && mes <= 9;
+  };
+  return fueraDeEpoca(inicio) || fueraDeEpoca(fin);
+}
+
+// Duración de un turno en horas, contemplando los que cruzan la medianoche.
+export function shiftDurationHours(startsAt, endsAt) {
+  const aMinutos = (hora) => {
+    const [h, m] = String(hora ?? "").split(":").map(Number);
+    return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : null;
+  };
+  const inicio = aMinutos(startsAt);
+  const fin = aMinutos(endsAt);
+  if (inicio === null || fin === null) return null;
+  const minutos = fin > inicio ? fin - inicio : fin + 24 * 60 - inicio;
+  return Math.round((minutos / 60) * 100) / 100;
+}
+
+// Motivo por el que un turno no respeta los descansos del artículo 198, o
+// null si los respeta. Misma cuenta que hace la base de datos.
+export function restProblem({ startsAt, endsAt, weeklyDaysOff }) {
+  const horas = shiftDurationHours(startsAt, endsAt);
+  if (horas === null) return null;
+  const pausa = 24 - horas;
+  if (pausa < MIN_REST_BETWEEN_SHIFTS) {
+    return `El turno dura ${horas} horas, así que entre una jornada y la siguiente quedan ${pausa}. El artículo 198 exige ${MIN_REST_BETWEEN_SHIFTS}.`;
+  }
+  const semanal = (weeklyDaysOff ?? 1) * 24 + pausa;
+  if (semanal < MIN_WEEKLY_REST) {
+    return `Con ${weeklyDaysOff} franco(s) por semana y un turno de ${horas} horas, el descanso semanal queda en ${semanal} horas. El artículo 198 exige ${MIN_WEEKLY_REST}.`;
+  }
+  return null;
+}

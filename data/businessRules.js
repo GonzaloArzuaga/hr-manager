@@ -3,12 +3,19 @@ import { saveRules } from "../lib/api";
 import {
   MIN_DAYS_OFF_NOTICE,
   MIN_HIRING_AGE,
+  MIN_WEEKLY_DAYS_OFF,
   VACATION_BASE_NOTICE,
+  VACATION_EMPLOYER_NOTICE,
+  VACATION_MIN_BLOCK,
   addMonths,
+  cuilValido,
   hasMinimumHiringAge,
+  restProblem,
   seniorityLabel,
   seniorityParts,
+  shiftDurationHours,
   vacationDaysFor,
+  vacationOutsideSeason,
 } from "./legal";
 
 // Las reglas de negocio viven en la base de datos (tablas business_rules y
@@ -18,12 +25,19 @@ import {
 export {
   MIN_DAYS_OFF_NOTICE,
   MIN_HIRING_AGE,
+  MIN_WEEKLY_DAYS_OFF,
   VACATION_BASE_NOTICE,
+  VACATION_EMPLOYER_NOTICE,
+  VACATION_MIN_BLOCK,
   addMonths,
+  cuilValido,
   hasMinimumHiringAge,
+  restProblem,
   seniorityLabel,
   seniorityParts,
+  shiftDurationHours,
   vacationDaysFor,
+  vacationOutsideSeason,
 };
 
 export const defaultBusinessRules = {
@@ -31,6 +45,9 @@ export const defaultBusinessRules = {
   daysOffNotice: MIN_DAYS_OFF_NOTICE,
   vacationExtraNotice: 0,
   daysOffBacklogFrom: null,
+  daysOffBacklogExpires: true,
+  vacationMinBlock: VACATION_MIN_BLOCK,
+  enforceRestLimits: true,
   vacationRanges: [],
 };
 
@@ -38,7 +55,9 @@ export function getBusinessRules() {
   const rules = store.rules ?? defaultBusinessRules;
   return {
     ...rules,
+    weeklyDaysOff: Math.max(rules.weeklyDaysOff ?? 2, MIN_WEEKLY_DAYS_OFF),
     daysOffNotice: Math.max(rules.daysOffNotice ?? MIN_DAYS_OFF_NOTICE, MIN_DAYS_OFF_NOTICE),
+    vacationMinBlock: rules.vacationMinBlock ?? VACATION_MIN_BLOCK,
     vacationNotice: vacationNoticeOf(rules),
     vacationRanges: (rules.vacationRanges ?? []).map((range) => ({ ...range })),
   };

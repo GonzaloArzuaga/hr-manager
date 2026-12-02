@@ -10,9 +10,14 @@ import ActiveStaffingCard from "../../components/cards/empleador/ActiveStaffingC
 import AverageTenureCard from "../../components/cards/empleador/AverageTenureCard";
 import DepartmentDistributionCard from "../../components/cards/empleador/DepartmentDistributionCard";
 import { empleadosData } from "../../data/empleadosData";
-import { MIN_HIRING_AGE, hasMinimumHiringAge } from "../../data/legal";
+import { MIN_HIRING_AGE, cuilValido, hasMinimumHiringAge } from "../../data/legal";
 import { usePagination } from "../../hooks/usePagination";
-import { createEmployee, setEmployeeStatus, updateEmployee } from "../../lib/api";
+import {
+  createEmployee,
+  fetchVacationOnTermination,
+  setEmployeeStatus,
+  updateEmployee,
+} from "../../lib/api";
 import { store } from "../../lib/store";
 import Select from "../../components/Select";
 import SuggestInput from "../../components/SuggestInput";
@@ -99,6 +104,12 @@ function EditEmployeeDialog({ employee, roleOptions, departmentOptions, branchOp
     event.preventDefault();
     if (form.cuil.replace(/\D/g, "").length !== 11) {
       setError("El CUIL debe tener 11 dígitos.");
+      return;
+    }
+    // El CUIL es la credencial de ingreso: si el dígito verificador no cierra,
+    // esa persona no va a poder entrar nunca.
+    if (!cuilValido(form.cuil)) {
+      setError("El CUIL no es válido: revisá los números, el dígito verificador no coincide.");
       return;
     }
     if (!hasMinimumHiringAge(form.birthDate, form.hireDate)) {
@@ -287,6 +298,10 @@ export default function EmpleadosEmployer() {
       setMessage("Ingresá un CUIL con el formato XX-XXXXXXXX-X.");
       return;
     }
+    if (!cuilValido(form.cuil)) {
+      setMessage("El CUIL no es válido: revisá los números, el dígito verificador no coincide.");
+      return;
+    }
     if (!hasMinimumHiringAge(form.birthDate, form.hireDate)) {
       setMessage(
         `El empleado debe tener ${MIN_HIRING_AGE} años cumplidos a su fecha de ingreso.`,
@@ -320,16 +335,38 @@ export default function EmpleadosEmployer() {
   }
 
   async function changeStatus(employee, status) {
-    if (
-      status === "inactive" &&
-      !(await confirmDialog({
-        title: "Dar de baja",
-        message: `¿Dar de baja a ${employee.name}? No va a poder ingresar al sistema, pero se conserva todo su historial.`,
-        confirmLabel: "Dar de baja",
-        tone: "danger",
-      }))
-    ) {
-      return;
+    if (status === "inactive") {
+      // Artículo 156: al extinguirse el contrato corresponde la indemnización
+      // por las vacaciones proporcionales a la fracción del año trabajada. El
+      // sistema no liquida, pero muestra el número antes de confirmar.
+      let detalle = "";
+      try {
+        const proporcional = await fetchVacationOnTermination(employee.dbId);
+        if (proporcional) {
+          const pendientes = Number(proporcional.pending_days ?? 0);
+          detalle =
+            `\n\nVacaciones proporcionales (artículo 156): trabajó ` +
+            `${proporcional.days_worked} de ${proporcional.days_in_year} días del año, ` +
+            `así que le corresponden ${proporcional.proportional_days} días. ` +
+            (pendientes > 0
+              ? `Ya gozó ${proporcional.already_taken}, quedan ${proporcional.pending_days} por liquidar.`
+              : `Ya gozó ${proporcional.already_taken}: no quedan días por liquidar.`);
+        }
+      } catch {
+        // Si no se puede calcular, la baja sigue siendo posible.
+      }
+      if (
+        !(await confirmDialog({
+          title: "Dar de baja",
+          message:
+            `¿Dar de baja a ${employee.name}? No va a poder ingresar al sistema, pero se conserva todo su historial.` +
+            detalle,
+          confirmLabel: "Dar de baja",
+          tone: "danger",
+        }))
+      ) {
+        return;
+      }
     }
     setStatusUpdating(employee.id);
     setMessage("");

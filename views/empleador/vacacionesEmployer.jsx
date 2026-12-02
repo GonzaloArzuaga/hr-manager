@@ -9,9 +9,13 @@ import PaginationControls from "../../components/PaginationControls";
 import VacationMetricCard from "../../components/cards/empleador/VacationMetricCard";
 import { usePagination } from "../../hooks/usePagination";
 import {
+  VACATION_EMPLOYER_NOTICE,
+  VACATION_MIN_BLOCK,
   getBusinessRules,
+  vacationOutsideSeason,
 } from "../../data/businessRules";
 import { entitlementFor } from "../../lib/store";
+import { toDisplayDate } from "../../lib/format";
 import { assignVacation, resolveVacation } from "../../lib/api";
 import { vacacionesData } from "../../data/vacacionesData";
 import Select from "../../components/Select";
@@ -207,11 +211,19 @@ export default function VacacionesEmployer() {
   // rige igual para la asignación directa que para la solicitud del empleado.
   // El calendario abre en el año del período elegido para que sea más cómodo.
   const todayValue = getLocalDateValue(new Date());
+  // Cuando las asigna la empresa rigen además los treinta días de aviso del
+  // artículo 154, tal como quedó con la Ley 27.802.
+  const noticeDays = Math.max(
+    businessRules.vacationNotice,
+    VACATION_EMPLOYER_NOTICE,
+  );
   const earliestStart = (() => {
     const date = new Date();
-    date.setDate(date.getDate() + businessRules.vacationNotice);
+    date.setDate(date.getDate() + noticeDays);
     return getLocalDateValue(date);
   })();
+  const minBlock = businessRules.vacationMinBlock ?? VACATION_MIN_BLOCK;
+  const outsideSeason = vacationOutsideSeason(form.startDate, form.endDate);
   const periodStart = earliestStart;
   const periodOpenAt = periodYear && `${periodYear}-01-01` > todayValue ? `${periodYear}-01-01` : todayValue;
   const exceedsBalance = computedDays > remainingBeforeSelection;
@@ -275,13 +287,28 @@ export default function VacacionesEmployer() {
       setFormError("Seleccioná una fecha de inicio y otra de fin.");
       return;
     }
-    if (form.startDate < getLocalDateValue(new Date())) {
-      setFormError("No se pueden registrar vacaciones que empiezan en una fecha pasada.");
+    if (form.startDate < earliestStart) {
+      setFormError(
+        `El artículo 154 exige notificar las vacaciones con ${noticeDays} días de anticipación. La primera fecha posible es el ${toDisplayDate(earliestStart)}.`,
+      );
       return;
     }
     if (computedDays > remainingBeforeSelection) {
       setFormError(
         `El período seleccionado supera los ${remainingBeforeSelection} días disponibles para este empleado en el ciclo elegido.`,
+      );
+      return;
+    }
+    // Artículo 154: el fraccionamiento exige tramos de al menos siete días.
+    if (computedDays < minBlock && computedDays !== remainingBeforeSelection) {
+      setFormError(
+        `Las vacaciones se fraccionan en tramos de al menos ${minBlock} días corridos. Asigná ${minBlock} días o el saldo completo de ${remainingBeforeSelection}.`,
+      );
+      return;
+    }
+    if (remainingAfterSelection > 0 && remainingAfterSelection < minBlock) {
+      setFormError(
+        `Quedarían ${remainingAfterSelection} días sueltos, menos que el tramo mínimo de ${minBlock}. Asigná ${remainingBeforeSelection - minBlock} días, o el saldo completo de ${remainingBeforeSelection}.`,
       );
       return;
     }
@@ -490,6 +517,17 @@ export default function VacacionesEmployer() {
                     </button>
                   )}
                 </div>
+              )}
+              {outsideSeason && !formError && (
+                <p
+                  className="rounded-lg border border-amber-100 bg-amber-50 px-3 py-2 text-[0.625rem] leading-relaxed text-amber-900"
+                  role="status"
+                >
+                  Ese período cae fuera del 1 de octubre al 30 de abril. El
+                  artículo 154 permite otorgarlas fuera de esa época si hay
+                  acuerdo con el empleado, así que podés continuar, pero
+                  conviene dejarlo asentado.
+                </p>
               )}
               {formError && (
                 <p className="text-[0.625rem] font-medium text-rose-600" role="alert">

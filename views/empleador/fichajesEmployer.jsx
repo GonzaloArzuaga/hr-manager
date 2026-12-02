@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { useExclusiveOverlay } from "../../lib/overlays";
 import { DateField, TimeField } from "../../components/DateTimeFields";
+import HolidaysWorkedCard from "../../components/cards/empleador/HolidaysWorkedCard";
 import { employeeOptionLabel } from "../../data/employeeDirectory";
 import { CheckIcon, DownloadIcon, UploadIcon } from "../../components/icons";
 import { confirmDialog, promptDialog, toast } from "../../lib/feedback";
@@ -650,6 +651,8 @@ export default function FichajeEmployer() {
               </div>
             </form>
           </section>
+
+          <HolidaysWorkedCard />
 
           <section aria-label="Resumen del día" className="grid grid-cols-1 gap-3 md:grid-cols-3">
             <article className="flex flex-col justify-between rounded-xl border border-slate-200/70 bg-white p-4 shadow-sm sm:p-5">

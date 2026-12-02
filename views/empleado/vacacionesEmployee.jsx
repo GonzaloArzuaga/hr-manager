@@ -194,6 +194,21 @@ export default function VacacionesEmployee() {
       );
       return;
     }
+    // Artículo 154, según la Ley 27.802: el fraccionamiento exige tramos de
+    // al menos siete días. Pedir el saldo entero siempre se puede.
+    const minimoTramo = businessRules.vacationMinBlock ?? 7;
+    if (dayCount < minimoTramo && dayCount !== remainingDays) {
+      setNotice(
+        `Las vacaciones se fraccionan en tramos de al menos ${minimoTramo} días corridos. Pedí ${minimoTramo} días o el saldo completo de ${remainingDays}.`,
+      );
+      return;
+    }
+    if (remainingAfterSelection > 0 && remainingAfterSelection < minimoTramo) {
+      setNotice(
+        `Quedarían ${remainingAfterSelection} días sueltos, menos que el tramo mínimo de ${minimoTramo}. Pedí ${remainingDays - minimoTramo} días, o el saldo completo de ${remainingDays}.`,
+      );
+      return;
+    }
     if (
       getDatesInRange(startDate, endDate).some((date) =>
         blockedDates.includes(date),

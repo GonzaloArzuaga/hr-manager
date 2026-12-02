@@ -115,7 +115,16 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub',
     (SELECT auth_user_id::text FROM public.user_accounts WHERE role = 'company' LIMIT 1), false);
   SELECT id INTO v_cuenta FROM public.user_accounts WHERE role = 'company' LIMIT 1;
-  SELECT employee_id INTO v_emp FROM public.user_accounts WHERE role = 'employee' ORDER BY id LIMIT 1;
+  SELECT ua.employee_id INTO v_emp
+    FROM public.user_accounts ua
+   WHERE ua.role = 'employee' AND ua.employee_id IS NOT NULL
+     AND ua.company_id = (SELECT company_id FROM public.user_accounts
+                           WHERE role = 'company' LIMIT 1)
+   ORDER BY ua.id LIMIT 1;
+  IF v_emp IS NULL THEN
+    RAISE NOTICE 'OMITIDO  no hay ninguna cuenta de empleado en esta organización';
+    RETURN;
+  END IF;
   hoy := private.today();
 
   DELETE FROM public.days_off_request_dates;

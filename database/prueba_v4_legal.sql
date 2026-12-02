@@ -128,8 +128,18 @@ DECLARE v_emp BIGINT; v_auth_e UUID; v_auth_c UUID; hoy DATE;
 BEGIN
   RAISE NOTICE '--- 4. Aviso previo de francos y de vacaciones ---';
   SELECT auth_user_id INTO v_auth_c FROM public.user_accounts WHERE role = 'company' LIMIT 1;
-  SELECT auth_user_id, employee_id INTO v_auth_e, v_emp
-    FROM public.user_accounts WHERE role = 'employee' ORDER BY id LIMIT 1;
+  -- El empleado tiene que ser de la misma organización que la cuenta Empresa,
+  -- si no las pruebas de alcance no significan nada.
+  SELECT ua.auth_user_id, ua.employee_id INTO v_auth_e, v_emp
+    FROM public.user_accounts ua
+   WHERE ua.role = 'employee' AND ua.employee_id IS NOT NULL
+     AND ua.company_id = (SELECT company_id FROM public.user_accounts
+                           WHERE role = 'company' LIMIT 1)
+   ORDER BY ua.id LIMIT 1;
+  IF v_emp IS NULL THEN
+    RAISE NOTICE 'OMITIDO  no hay ninguna cuenta de empleado en esta organización';
+    RETURN;
+  END IF;
   hoy := private.today();
 
   UPDATE public.employees SET birth_date = '1985-01-01', hire_date = '2015-01-05' WHERE id = v_emp;
@@ -152,24 +162,29 @@ BEGIN
   PERFORM pg_temp.probar('la empresa asigna un franco a futuro',
     format('SELECT public.assign_days_off(%s, ARRAY[%L]::date[], %L)', v_emp, hoy + 2, 'asignado'), FALSE);
 
+  -- Desde la v7 las vacaciones se piden en tramos de al menos siete días
+  -- corridos, así que todos los períodos de acá son de siete.
   PERFORM set_config('request.jwt.claim.sub', v_auth_e::text, false);
   PERFORM pg_temp.probar('vacaciones pedidas con 13 días de aviso',
-    format('SELECT public.submit_vacation_request(%L,%L)', hoy + 13, hoy + 17), TRUE);
+    format('SELECT public.submit_vacation_request(%L,%L)', hoy + 13, hoy + 19), TRUE);
   PERFORM pg_temp.probar('vacaciones pedidas con 14 días de aviso',
-    format('SELECT public.submit_vacation_request(%L,%L)', hoy + 14, hoy + 18), FALSE);
+    format('SELECT public.submit_vacation_request(%L,%L)', hoy + 14, hoy + 20), FALSE);
 
+  -- La asignación del empleador exige los treinta días del artículo 154.
   PERFORM set_config('request.jwt.claim.sub', v_auth_c::text, false);
   PERFORM pg_temp.probar('vacaciones asignadas con 10 días de aviso',
-    format('SELECT public.assign_vacation(%s,%L,%L)', v_emp, hoy + 10, hoy + 12), TRUE);
+    format('SELECT public.assign_vacation(%s,%L,%L)', v_emp, hoy + 10, hoy + 16), TRUE);
   PERFORM pg_temp.probar('vacaciones asignadas con 20 días de aviso',
-    format('SELECT public.assign_vacation(%s,%L,%L)', v_emp, hoy + 20, hoy + 22), FALSE);
+    format('SELECT public.assign_vacation(%s,%L,%L)', v_emp, hoy + 20, hoy + 26), TRUE);
+  PERFORM pg_temp.probar('vacaciones asignadas con 35 días de aviso',
+    format('SELECT public.assign_vacation(%s,%L,%L)', v_emp, hoy + 35, hoy + 41), FALSE);
 
   UPDATE public.business_rules SET vacation_extra_notice = 7;
   PERFORM set_config('request.jwt.claim.sub', v_auth_e::text, false);
   PERFORM pg_temp.probar('con +7 configurado, vacaciones con 18 días',
-    format('SELECT public.submit_vacation_request(%L,%L)', hoy + 18, hoy + 19), TRUE);
+    format('SELECT public.submit_vacation_request(%L,%L)', hoy + 18, hoy + 24), TRUE);
   PERFORM pg_temp.probar('con +7 configurado, vacaciones con 21 días',
-    format('SELECT public.submit_vacation_request(%L,%L)', hoy + 30, hoy + 31), FALSE);
+    format('SELECT public.submit_vacation_request(%L,%L)', hoy + 60, hoy + 66), FALSE);
 END $$;
 
 -- ---------------------------------------------------------------------
@@ -179,13 +194,17 @@ DO $$
 DECLARE v_auto INTEGER;
 BEGIN
   RAISE NOTICE '--- 5. Estado inicial de las solicitudes ---';
+  -- Solo lo que creó esta corrida: los guiones de datos de demostración
+  -- insertan historial ya resuelto, que no dice nada sobre la regla.
   SELECT count(*) INTO v_auto FROM public.days_off_requests
-   WHERE request_type <> 'employer_assignment' AND status <> 'pending';
+   WHERE request_type <> 'employer_assignment' AND status <> 'pending'
+     AND submitted_at > CURRENT_TIMESTAMP - INTERVAL '5 minutes';
   IF v_auto = 0 THEN RAISE NOTICE 'OK     ninguna solicitud de franco nació aprobada';
   ELSE RAISE NOTICE 'FALLA  % solicitudes de franco nacieron aprobadas', v_auto; END IF;
 
   SELECT count(*) INTO v_auto FROM public.vacation_requests
-   WHERE COALESCE(resolution_note, '') <> 'Asignadas por el empleador' AND status <> 'pending';
+   WHERE COALESCE(resolution_note, '') <> 'Asignadas por el empleador' AND status <> 'pending'
+     AND submitted_at > CURRENT_TIMESTAMP - INTERVAL '5 minutes';
   IF v_auto = 0 THEN RAISE NOTICE 'OK     ninguna solicitud de vacaciones nació aprobada';
   ELSE RAISE NOTICE 'FALLA  % solicitudes de vacaciones nacieron aprobadas', v_auto; END IF;
 END $$;
@@ -200,7 +219,16 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub',
     (SELECT auth_user_id::text FROM public.user_accounts WHERE role = 'company' LIMIT 1), false);
   SELECT id INTO v_cuenta FROM public.user_accounts WHERE role = 'company' LIMIT 1;
-  SELECT employee_id INTO v_emp FROM public.user_accounts WHERE role = 'employee' ORDER BY id LIMIT 1;
+  SELECT ua.employee_id INTO v_emp
+    FROM public.user_accounts ua
+   WHERE ua.role = 'employee' AND ua.employee_id IS NOT NULL
+     AND ua.company_id = (SELECT company_id FROM public.user_accounts
+                           WHERE role = 'company' LIMIT 1)
+   ORDER BY ua.id LIMIT 1;
+  IF v_emp IS NULL THEN
+    RAISE NOTICE 'OMITIDO  no hay ninguna cuenta de empleado en esta organización';
+    RETURN;
+  END IF;
   hoy := private.today();
 
   DELETE FROM public.days_off_request_dates;

@@ -18,7 +18,10 @@ import {
 import { allModuleKeys, planModules } from "../../lib/plans";
 import {
   MIN_DAYS_OFF_NOTICE,
+  MIN_WEEKLY_DAYS_OFF,
   VACATION_BASE_NOTICE,
+  VACATION_EMPLOYER_NOTICE,
+  VACATION_MIN_BLOCK,
   getBusinessRules,
   rangeLabel,
   saveBusinessRules,
@@ -689,7 +692,7 @@ function ParticipantConfiguration({ userType = "company" }) {
                       <FormField
                         label="Francos por semana"
                         max="7"
-                        min="0"
+                        min={MIN_WEEKLY_DAYS_OFF}
                         name="weeklyDaysOff"
                         onChange={updateRule}
                         required
@@ -715,6 +718,26 @@ function ParticipantConfiguration({ userType = "company" }) {
                         value={rules.vacationExtraNotice}
                       />
                     </div>
+                    <div className="mt-5 grid grid-cols-1 gap-5 md:grid-cols-3">
+                      <FormField
+                        label={`Tramo mínimo de vacaciones (días)`}
+                        max="30"
+                        min="1"
+                        name="vacationMinBlock"
+                        onChange={updateRule}
+                        required
+                        type="number"
+                        value={rules.vacationMinBlock}
+                      />
+                    </div>
+                    <p className="mt-2 text-[0.6875rem] leading-relaxed text-slate-500">
+                      Desde la Ley 27.802, las vacaciones se pueden fraccionar
+                      siempre que ningún tramo baje de {VACATION_MIN_BLOCK} días
+                      corridos. Tomar el saldo completo siempre se puede. Y
+                      cuando las asigna la empresa rigen además los{" "}
+                      {VACATION_EMPLOYER_NOTICE} días de aviso que manda el
+                      artículo 154.
+                    </p>
                     <p className="mt-2 text-[0.6875rem] leading-relaxed text-slate-500">
                       El franco se pide y se asigna desde mañana en adelante:
                       el mínimo es un día y no puede bajarse, porque el empleado
@@ -741,6 +764,47 @@ function ParticipantConfiguration({ userType = "company" }) {
                         fecha de ingreso de cada empleado. Poné una fecha si
                         empezaste a usar el sistema después de haber contratado
                         a tu personal y no querés arrastrar lo anterior.
+                      </p>
+                      <label className="flex items-start gap-2 text-[0.625rem] text-slate-700">
+                        <input
+                          checked={rules.daysOffBacklogExpires !== false}
+                          className="mt-0.5 rounded border-slate-300 text-blue-700 focus:ring-blue-500"
+                          onChange={(event) => {
+                            setRules((current) => ({ ...current, daysOffBacklogExpires: event.target.checked }));
+                            setNotice("");
+                          }}
+                          type="checkbox"
+                        />
+                        <span>
+                          Los francos adeudados caducan pasada la ventana del
+                          artículo 207. Si lo desactivás, la deuda se arrastra
+                          sin vencimiento.
+                        </span>
+                      </label>
+                    </fieldset>
+                    <fieldset className="mt-5 space-y-2">
+                      <legend className="mb-2 text-[0.6875rem] font-semibold text-slate-700">
+                        Descansos mínimos
+                      </legend>
+                      <label className="flex items-start gap-2 text-[0.625rem] text-slate-700">
+                        <input
+                          checked={rules.enforceRestLimits !== false}
+                          className="mt-0.5 rounded border-slate-300 text-blue-700 focus:ring-blue-500"
+                          onChange={(event) => {
+                            setRules((current) => ({ ...current, enforceRestLimits: event.target.checked }));
+                            setNotice("");
+                          }}
+                          type="checkbox"
+                        />
+                        <span>
+                          Exigir las 12 horas entre jornadas y las 35 de
+                          descanso semanal del artículo 198
+                        </span>
+                      </label>
+                      <p className="text-[0.6875rem] leading-relaxed text-slate-500">
+                        Si está activo, no se pueden asignar horarios con
+                        turnos que no dejen ese descanso. Desactivalo solo si
+                        la actividad tiene un régimen de jornada propio.
                       </p>
                     </fieldset>
                     <fieldset className="mt-5 space-y-2">

@@ -51,26 +51,26 @@ BEGIN
   SELECT COALESCE(MAX(NULLIF(regexp_replace(employee_number, '\D', '', 'g'), '')::INT), 0)
     INTO v_number FROM public.employees WHERE company_id = v_company;
   FOR r IN SELECT * FROM (VALUES
-    ('Julián Ferreyra', '20311456782', 'Logística', 'Sucursal Norte', 'Operador de Autoelevador', '1987-02-11', '2016-03-01'),
-    ('Camila Benítez', '27355123406', 'Logística', 'Sucursal Norte', 'Despachante', '1993-07-24', '2020-08-17'),
-    ('Diego Quiroga', '20288877659', 'Logística', 'Centro Operativo', 'Chofer de Reparto', '1984-11-05', '2014-05-12'),
-    ('Agustina Ríos', '27402233118', 'Logística', 'Centro Operativo', 'Despachante', '1998-01-30', '2022-02-07'),
-    ('Matías Correa', '20367788214', 'Logística', 'Sucursal Sur', 'Chofer de Reparto', '1990-09-18', '2018-10-01'),
-    ('Florencia Gómez', '27389911225', 'Operaciones', 'Centro Operativo', 'Operaria de Producción', '1995-04-02', '2021-06-14'),
-    ('Nicolás Herrera', '20345566780', 'Operaciones', 'Centro Operativo', 'Operario de Producción', '1991-12-20', '2017-01-09'),
-    ('Rocío Medina', '27377788903', 'Operaciones', 'Centro Operativo', 'Control de Calidad', '1994-06-08', '2019-11-04'),
-    ('Tomás Acosta', '20399988117', 'Operaciones', 'Sucursal Sur', 'Operario de Producción', '1997-03-15', '2023-01-16'),
-    ('Valentina Sosa', '27412233440', 'Operaciones', 'Sucursal Sur', 'Operaria de Producción', '2000-10-27', '2024-03-04'),
-    ('Gonzalo Molina', '20302211998', 'Operaciones', 'Centro Operativo', 'Supervisor de Turno', '1985-08-13', '2012-07-02'),
-    ('Micaela Torres', '27366644552', 'Atención al Cliente', 'Sede Central', 'Representante de Atención', '1992-05-19', '2018-04-23'),
+    ('Julián Ferreyra', '20311456785', 'Logística', 'Sucursal Norte', 'Operador de Autoelevador', '1987-02-11', '2016-03-01'),
+    ('Camila Benítez', '27355123400', 'Logística', 'Sucursal Norte', 'Despachante', '1993-07-24', '2020-08-17'),
+    ('Diego Quiroga', '20288877654', 'Logística', 'Centro Operativo', 'Chofer de Reparto', '1984-11-05', '2014-05-12'),
+    ('Agustina Ríos', '27402233112', 'Logística', 'Centro Operativo', 'Despachante', '1998-01-30', '2022-02-07'),
+    ('Matías Correa', '20367788217', 'Logística', 'Sucursal Sur', 'Chofer de Reparto', '1990-09-18', '2018-10-01'),
+    ('Florencia Gómez', '27389911238', 'Operaciones', 'Centro Operativo', 'Operaria de Producción', '1995-04-02', '2021-06-14'),
+    ('Nicolás Herrera', '20345566784', 'Operaciones', 'Centro Operativo', 'Operario de Producción', '1991-12-20', '2017-01-09'),
+    ('Rocío Medina', '27377788902', 'Operaciones', 'Centro Operativo', 'Control de Calidad', '1994-06-08', '2019-11-04'),
+    ('Tomás Acosta', '20399988110', 'Operaciones', 'Sucursal Sur', 'Operario de Producción', '1997-03-15', '2023-01-16'),
+    ('Valentina Sosa', '27412233447', 'Operaciones', 'Sucursal Sur', 'Operaria de Producción', '2000-10-27', '2024-03-04'),
+    ('Gonzalo Molina', '20302211990', 'Operaciones', 'Centro Operativo', 'Supervisor de Turno', '1985-08-13', '2012-07-02'),
+    ('Micaela Torres', '27366644550', 'Atención al Cliente', 'Sede Central', 'Representante de Atención', '1992-05-19', '2018-04-23'),
     ('Federico Luna', '20377711336', 'Atención al Cliente', 'Sede Central', 'Representante de Atención', '1996-02-28', '2021-09-01'),
-    ('Paula Domínguez', '27384455661', 'Atención al Cliente', 'Sucursal Norte', 'Representante de Atención', '1995-11-11', '2022-05-16'),
-    ('Ezequiel Romero', '20322299885', 'Mantenimiento', 'Centro Operativo', 'Técnico de Mantenimiento', '1988-01-07', '2015-02-02'),
-    ('Lautaro Giménez', '20411122339', 'Mantenimiento', 'Sucursal Sur', 'Técnico de Mantenimiento', '1999-09-09', '2023-08-07'),
-    ('Carolina Méndez', '27333344778', 'Administración', 'Sede Central', 'Analista Contable', '1989-03-26', '2016-10-17'),
-    ('Sebastián Ortiz', '20355533447', 'Administración', 'Sede Central', 'Analista de Sueldos', '1993-12-01', '2020-01-06'),
-    ('Luciana Vega', '27391122004', 'Recursos Humanos', 'Sede Central', 'Analista de RRHH', '1996-07-14', '2021-03-15'),
-    ('Marcos Navarro', '20316677889', 'Seguridad', 'Centro Operativo', 'Vigilador', '1983-04-22', '2013-09-30')
+    ('Paula Domínguez', '27384455668', 'Atención al Cliente', 'Sucursal Norte', 'Representante de Atención', '1995-11-11', '2022-05-16'),
+    ('Ezequiel Romero', '20322299886', 'Mantenimiento', 'Centro Operativo', 'Técnico de Mantenimiento', '1988-01-07', '2015-02-02'),
+    ('Lautaro Giménez', '20411122337', 'Mantenimiento', 'Sucursal Sur', 'Técnico de Mantenimiento', '1999-09-09', '2023-08-07'),
+    ('Carolina Méndez', '27333344772', 'Administración', 'Sede Central', 'Analista Contable', '1989-03-26', '2016-10-17'),
+    ('Sebastián Ortiz', '20355533442', 'Administración', 'Sede Central', 'Analista de Sueldos', '1993-12-01', '2020-01-06'),
+    ('Luciana Vega', '27391122003', 'Recursos Humanos', 'Sede Central', 'Analista de RRHH', '1996-07-14', '2021-03-15'),
+    ('Marcos Navarro', '20316677887', 'Seguridad', 'Centro Operativo', 'Vigilador', '1983-04-22', '2013-09-30')
   ) AS t(name, cuil, dep, branch, pos, birth, hire) LOOP
     CONTINUE WHEN EXISTS (SELECT 1 FROM public.employees WHERE company_id = v_company AND cuil = r.cuil);
     INSERT INTO public.departments (company_id, name) VALUES (v_company, r.dep)
