@@ -11,6 +11,7 @@
 import {
   authErrorMessage,
   corsHeaders,
+  cuilValido,
   generatePassword,
   getCaller,
   isEmail,
@@ -41,12 +42,14 @@ Deno.serve(async (req) => {
     const legalName = String(body.legalName ?? "").trim();
     const employerName = String(body.employerName ?? "").trim();
     const email = String(body.employerEmail ?? "").trim().toLowerCase();
-    // El CUIT es opcional, pero si se carga habilita a la cuenta Empresa a
-    // ingresar con él, igual que el empleado con su CUIL.
+    // El CUIT es la credencial con la que ingresa la cuenta Empresa, igual
+    // que el CUIL para el empleado, así que es obligatorio: sin él la cuenta
+    // nacería sin forma de entrar.
     const taxId = String(body.taxId ?? "").replace(/\D/g, "");
-    if (!legalName || !employerName || !email) return json({ error: "Completá todos los campos obligatorios." }, 400);
+    if (!legalName || !employerName || !email || !taxId) return json({ error: "Completá todos los campos obligatorios." }, 400);
     if (!isEmail(email)) return json({ error: "El email no es válido." }, 400);
-    if (taxId && taxId.length !== 11) return json({ error: "El CUIT debe tener 11 dígitos." }, 400);
+    if (taxId.length !== 11) return json({ error: "El CUIT debe tener 11 dígitos." }, 400);
+    if (!cuilValido(taxId)) return json({ error: "El CUIT no es válido: el dígito verificador no corresponde." }, 400);
 
     const { data: existing } = await admin.from("companies").select("id").ilike("legal_name", legalName).maybeSingle();
     if (existing) return json({ error: "Ya existe una empresa con esa razón social." }, 400);

@@ -296,10 +296,12 @@ export default function EmpresasAdmin() {
                   <input className={inputClassName} id="employer-name" name="employerName" onChange={updateForm} placeholder="Ej. Valeria Rossi" required value={form.employerName} />
                 </div>
                 <div>
-                  <label className={labelClassName} htmlFor="company-tax-id">CUIT</label>
-                  <input className={inputClassName} id="company-tax-id" inputMode="numeric" name="taxId" onChange={updateForm} placeholder="30711234567" value={form.taxId} />
+                  <label className={labelClassName} htmlFor="company-tax-id">
+                    CUIT <span aria-hidden="true" className="text-red-600">*</span>
+                  </label>
+                  <input className={inputClassName} id="company-tax-id" inputMode="numeric" name="taxId" onChange={updateForm} placeholder="30711234566" required value={form.taxId} />
                   <p className="mt-1 text-[0.5625rem] leading-relaxed text-slate-500">
-                    Opcional, sin guiones. Si lo cargás, la cuenta Empresa puede ingresar con el CUIT además de con su correo.
+                    Once dígitos, sin puntos ni guiones. Es la credencial con la que la cuenta Empresa ingresa al sistema.
                   </p>
                 </div>
                 <div>
