@@ -21,7 +21,7 @@ La lógica de negocio importante vive en la base de datos: políticas de segurid
 ## Arquitectura y organización del código
 
 - `main.jsx` es la fuente de verdad de las rutas. Resuelve sesión, rol, estado de la cuenta y cambio obligatorio de contraseña antes de cargar una vista privada. Las rutas públicas, de empleador, empleado y administrador se mantienen separadas; las rutas privadas de otro rol redirigen al inicio propio.
-- `lib/supabaseClient.js`: cliente de Supabase y traducción de errores.
+- `lib/supabaseClient.js`: cliente de Supabase (sesión en `sessionStorage`, con clave por pestaña) y traducción de errores.
 - `lib/store.js`: lee los datos que el usuario puede ver (RLS mediante) y los deja con la forma que esperan las vistas dentro de los objetos de `data/`.
 - `lib/api.js`: operaciones de escritura y autenticación. Mantener las escrituras de las vistas detrás de esta capa; después de las operaciones de datos se vuelve a cargar el store.
 - `lib/format.js`: fechas, períodos y formatos compartidos.
@@ -29,11 +29,11 @@ La lógica de negocio importante vive en la base de datos: políticas de segurid
 - `components/AppShell.jsx`: marco de las páginas privadas; menú lateral fijo en escritorio y cajón desplegable debajo de 1024 px. Las vistas no deben renderizar `Sidebar`.
 - Medidas en `rem`, nunca en `px`: el tamaño base escalonado está en `styles.css`.
 - `lib/notifications.js` y `components/NotificationBell.jsx`: notificaciones (las crea la base con disparadores; tiempo real más consulta cada minuto). No se muestran al administrador del sistema.
-- Roles: `store.role` es `admin`, `employer` o `employee`. El administrador del sistema se identifica mediante `system_admins` y usa las vistas de `views/admin/`.
+- Roles: `store.role` es `admin`, `company`, `manager` o `employee`. `store.panelRole` los agrupa en los tres paneles existentes (`admin`, `employer`, `employee`): la Empresa y el Encargado comparten las vistas y las rutas de `/employer`. `store.isCompany`, `store.isManager` y `store.isEmployer` (cualquiera de los dos) deciden qué se habilita dentro de ese panel, y `store.branch` tiene la sucursal del Encargado. El administrador del sistema se identifica mediante `system_admins` y usa las vistas de `views/admin/`.
 - `lib/workforce.js`: qué le toca a cada empleado cada día (turno, franco, vacaciones) y fichajes; lo usan Estadísticas y Fichajes.
 - Gráficos: `components/ChartCanvas.jsx` (Chart.js). Fichajes del empleador: RPC `register_attendance`; las bajas de fichajes van directo a la tabla (RLS del empleador).
 - `views/` contiene una vista por página, agrupada por área:
-  - `views/`: páginas públicas y de acceso (`capchat.jsx`, `landing.jsx`, `about.jsx`, `price.jsx`, `login.jsx`, `recoverPassword.jsx`, `newPassword.jsx`, `changeTemporaryPassword.jsx` y `error404.jsx`).
+  - `views/`: páginas públicas y de acceso (`capchat.jsx`, `landing.jsx`, `about.jsx`, `price.jsx`, `privacy.jsx`, `cookies.jsx` (estas dos usan `components/LegalPage.jsx`), `login.jsx`, `recoverPassword.jsx`, `newPassword.jsx`, `changeTemporaryPassword.jsx` y `error404.jsx`).
   - `views/admin/`: inicio, gestión de empresas, solicitudes de demostración y configuración del administrador del sistema.
   - `views/empleador/`: panel, empleados, horarios, francos, vacaciones, sueldos, estadísticas y fichajes.
   - `views/empleado/`: panel personal, horarios, francos, vacaciones y sueldos.
@@ -56,6 +56,8 @@ La lógica de negocio importante vive en la base de datos: políticas de segurid
 | `/home` | Página de inicio |
 | `/about` | Información institucional |
 | `/price` | Planes y precios |
+| `/privacidad` | Política de privacidad |
+| `/cookies` | Política de cookies |
 | `/login` | Inicio de sesión |
 | `/login/recover` | Recuperación de contraseña |
 | `/login/change-password` | Definir una contraseña nueva desde el enlace de recuperación |
@@ -78,10 +80,10 @@ La lógica de negocio importante vive en la base de datos: políticas de segurid
 | `/admin` | Panel del administrador del sistema |
 | `/admin/empresas` | Empresas, planes y estado de las cuentas |
 | `/admin/solicitudes` | Solicitudes de demostración |
-| `/admin/configuracion` | Configuración del administrador y planes |
+| `/admin/configuration` | Configuración del administrador y planes (`/admin/configuracion` redirige acá) |
 | `/configuracion` | Alias de configuración del empleador |
 
-Las rutas de panel usan `/employer` y `/employee` aunque el texto de interfaz esté en español. `/configuracion` es alias del empleador. El empleado no ve la gestión de empleados, fichajes ni estadísticas. La configuración se comparte visualmente, pero usa contenido y ruta distinta por rol. Ninguna ruta constituye por sí sola una barrera de autorización real.
+Las rutas de panel usan `/employer` y `/employee` aunque el texto de interfaz esté en español. La Empresa y el Encargado comparten las rutas de `/employer`; lo que cambia es el alcance de los datos, que impone la base. `/configuracion` es alias de ese panel. El empleado no ve la gestión de empleados, fichajes ni estadísticas. La configuración se comparte visualmente, pero su contenido depende del tipo de usuario: solo la Empresa ve las reglas de negocio y la estructura de la empresa, y solo ella no tiene foto de perfil. Ninguna ruta constituye por sí sola una barrera de autorización real.
 
 ## Diseño visual y estilos
 
@@ -122,8 +124,11 @@ Las rutas de panel usan `/employer` y `/employee` aunque el texto de interfaz es
 ## Componentes compartidos y roles
 
 - Usar `Navbar.jsx` y `Footer.jsx` en páginas públicas y de acceso que ya los incorporan. Evitar layouts alternativos innecesarios.
+- `Footer` muestra por defecto «Privacidad | Cookies» a la derecha; el separador `|` se agrega solo entre enlaces y está oculto para lectores de pantalla.
+- Las páginas legales (`/privacidad`, `/cookies`) se arman con `components/LegalPage.jsx` pasando título, introducción, fecha de actualización y secciones. La página de cookies lista solo lo que el sistema guarda de verdad (hoy, sin cookies: la sesión y el identificador de pestaña en `sessionStorage`, y el aviso de demostración enviada en `localStorage`, que vence a las 24 h); si se agrega almacenamiento en el navegador, analítica o un servicio que deje cookies (por ejemplo, videos de YouTube en `data/demoVideos.js`), actualizar esa página y su fecha.
 - `Navbar` permite configurar enlaces y acción con props; el espacio de acción mantiene ancho fijo para que textos como «Volver» no desplacen el menú.
-- `Sidebar.jsx` obtiene el rol de `store.role`. El empleado ve Inicio, Horarios, Francos, Vacaciones, Sueldos y Configuración; no ve Empleados, Fichajes ni Estadísticas. Sus enlaces llevan a rutas bajo `/employee`.
+- `Sidebar.jsx` obtiene el panel de `store.panelRole`. El empleado ve Inicio, Horarios, Francos, Vacaciones, Sueldos y Configuración; no ve Empleados, Fichajes ni Estadísticas. Sus enlaces llevan a rutas bajo `/employee`.
+- El Encargado tiene dos módulos: «Gestión» (`/employer/*`, su sucursal) y «Mis datos» (`/employee/*` salvo configuración, sus propios horarios, francos, vacaciones y sueldos, donde también hace sus solicitudes). `main.jsx` le habilita ambos (`managerViews`) y `Sidebar.jsx` los muestra como dos grupos desplegables («Gestión de Sucursal» y «Mis Datos»), con el del módulo activo abierto según la ruta; la configuración es siempre `/employer/configuration`.
 - Mantener ambos roles funcionando al cambiar Sidebar o configuración.
 - `EmployeeIdentity.jsx` recibe nombre, legajo, área/detalle, iniciales, estilo, tamaño y opcionalmente URL de avatar. Reutilizarlo en vez de recrear avatares en una vista.
 - Los enlaces del Sidebar del empleado llevan a las rutas propias bajo `/employee`; no convertirlos en anclas ni exponerle la gestión del empleador.
@@ -132,9 +137,11 @@ Las rutas de panel usan `/employer` y `/employee` aunque el texto de interfaz es
 
 ### Acceso
 
-- `views/login.jsx` inicia sesión con Supabase Auth. Las cuentas no se registran solas: el administrador crea la empresa y su empleador, y el empleador crea a sus empleados.
+- `views/login.jsx` inicia sesión con Supabase Auth. Las cuentas no se registran solas: el administrador del sistema crea la empresa y su cuenta Empresa, la Empresa crea encargados y empleados, y el Encargado solo crea empleados de su sucursal.
 - Si `user_accounts.must_change_password` es verdadero, `main.jsx` solo permite `/login/change-temporary-password` (RF-03).
+- La función `login-cuil` admite 3 intentos por CUIL cada 15 minutos (`register_login_attempt` y `clear_login_attempts`, en `database/actualizacion_v9_intentos_login.sql`); se cuentan también los CUIL inexistentes y un ingreso correcto reinicia la cuenta. Si la base no responde, el ingreso se rechaza.
 - `/login/recover` envía el enlace de recuperación y `/login/change-password` lo recibe (RF-08, RNF-11). Política de contraseñas: 8 caracteres y un carácter especial (RNF-03), validada en `lib/api.js`.
+- La sesión se guarda en `sessionStorage` con una clave propia de cada pestaña (`lib/supabaseClient.js`), así que se cierra al cerrar la pestaña o el navegador. Además, `main.jsx` la cierra (`signOut({ scope: "local" })`) al pasar de una pantalla privada a una pública, con un enlace o con el botón Atrás, y espera ese cierre antes de resolver la ruta para que `/login` no devuelva al panel. `isPrivatePath` deriva de los mapas de vistas, así que una ruta privada nueva queda cubierta al registrarla. No volver a guardar la sesión en `localStorage`.
 - Una cuenta dada de baja (`is_active = false`) no puede usar el sistema.
 - Una empresa suspendida bloquea el acceso a sus cuentas; el administrador puede reactivarla desde `/admin/empresas`.
 
@@ -142,15 +149,17 @@ Las rutas de panel usan `/employer` y `/employee` aunque el texto de interfaz es
 
 - Las lecturas de datos de negocio pasan por `lib/store.js` y las escrituras por `lib/api.js`; las vistas no acceden directamente a tablas. `views/newPassword.jsx` coordina los eventos de sesión de Supabase Auth para el flujo de recuperación.
 - Solicitudes de francos y vacaciones, respuestas del empleador, asignaciones directas, cancelaciones y fichajes usan funciones de la base (`submit_days_off_request`, `submit_vacation_request`, `resolve_*`, `assign_*`, `cancel_my_request`, `clock_in`, `clock_out`). Los mensajes de error que devuelven ya están en español y se muestran tal cual.
-- El alta de empleados pasa por la función de servidor `supabase/functions/create-employee`, porque crear usuarios requiere la clave de servicio (RF-07, RNF-08). Esa clave nunca va en el frontend.
+- El alta de personal pasa por la función de servidor `supabase/functions/create-employee`, porque crear usuarios requiere la clave de servicio (RF-07, RNF-08). Esa clave nunca va en el frontend. El rol de la cuenta lo decide el puesto: si está marcado como Encargado, nace con rol `manager`. La función rechaza a un Encargado que intente dar de alta fuera de su sucursal o con un puesto de Encargado.
 - El cambio de email del empleado usa `supabase/functions/update-employee-email`; la gestión administrativa de empresas usa `supabase/functions/admin-companies`.
 - Los recibos se suben al bucket privado `payroll-receipts` con la ruta `{empresa}/{empleado}/{archivo}.pdf` y se abren con URLs firmadas de 5 minutos (RNF-06).
 - Las reglas de negocio y los tipos de turno se guardan en la base. Los tipos de turno quitados se desactivan para conservar los horarios históricos.
 - La foto de perfil se guarda con `uploadProfilePhoto` en el bucket público `avatars` (`{auth.uid()}/{fecha}.jpg`) y se muestra con `avatarUrlFor`.
 - Fichajes por planilla: `components/AttendanceImport.jsx` procesa archivos `.xlsx` o `.csv`; `importAttendance(rows)` llama a `import_attendance`, que devuelve el resultado de cada fila. La vista previa muestra errores por fila y la importación admite hasta 3000 filas.
 - Estadísticas del empleador: usan `lib/workforce.js` y `components/ChartCanvas.jsx` para resumir cobertura y demanda por filtros de período y departamento.
+- Solicitudes de demostración (`/price`): `request_demo` acepta una por IP cada 24 h (`database/actualizacion_v8_demo_ip.sql`); reenviar con el mismo email actualiza la pendiente. La vista guarda el envío en `localStorage` y muestra la confirmación en vez del formulario mientras dure ese plazo.
+- Precios y límites de los planes: en el orden de `sort_order` cada plan supera al anterior en precio mensual y en máximo de empleados, los valores son de al menos 1 y solo el último puede quedar vacío (a convenir / sin límite). Lo validan `planRangeError` en `views/participante/configuration.jsx` (marca el campo en rojo) y el disparador `plans_order` (`database/actualizacion_v10_orden_precios.sql`), con los mismos mensajes.
 - Administración del sistema: `adminDashboard`, `adminListCompanies`, `adminCreateCompany`, `adminSetCompanyStatus`, `listPlans`, `adminSetCompanyPlan` y `adminUpdatePlan` respaldan el panel, empresas y planes. La base controla el límite de empleados al crear o reactivar cuentas.
-- Puestos, áreas y sucursales se editan con `saveCatalogItem` y `deleteCatalogItem`; los nombres no se repiten, sin importar mayúsculas.
+- Puestos, áreas y sucursales se editan con `saveCatalogItem` y `deleteCatalogItem`; los nombres no se repiten, sin importar mayúsculas. Un puesto puede marcarse como Encargado (`is_manager`): quienes lo ocupan pasan a rol `manager` y gestionan su sucursal. La base sincroniza el rol de la cuenta al cambiar el puesto del empleado o el flag del puesto.
 - No usar `<select>` ni `<datalist>` en los paneles: usar `components/Select.jsx` (misma forma que `<select>`) y `components/SuggestInput.jsx` (input con `options`).
 - Nunca usar `alert`, `confirm` ni `prompt` del navegador: usar `confirmDialog`, `promptDialog` y `toast` de `lib/feedback.js`. Toda operación del empleador o del administrador informa su resultado con un `toast`.
 - No ocultar errores con valores alternativos que aparenten éxito.
@@ -159,12 +168,12 @@ Las rutas de panel usan `/employer` y `/employee` aunque el texto de interfaz es
 
 - **Horarios:** un tipo de turno por empleado y por semana. Reasignar la misma semana reemplaza el turno.
 - **Francos:** aviso previo en días corridos y máximo de francos por semana, validados en la base. El empleador asigna sin aviso previo, pero no en días pasados.
-- **Vacaciones:** días corridos; la antigüedad se calcula al 31 de diciembre del período. No se permiten superposiciones ni superar el saldo.
-- **Sueldos:** empleado, período, tipo de pago, monto y recibo PDF de hasta 5 MB.
+- **Vacaciones:** días corridos; la antigüedad se calcula al 31 de diciembre del período. No se permiten superposiciones ni superar el saldo. El tramo mínimo configurable va de 7 a 30 días (artículo 154; restricción `business_rules_vacation_min_block_check` en `database/actualizacion_v12_tramo_minimo.sql`). Los cuatro tramos de antigüedad del artículo 150 (0-60, 60-120, 120-240 y más de 240 meses; 14, 21, 28 y 35 días) existen siempre: no se eliminan, sus límites son fijos y sus días solo suben. La empresa agrega tramos propios después de los 240 meses, con 35 días como mínimo. Lo imponen `LEGAL_VACATION_RANGES` en `data/legal.js` y el disparador `vacation_ranges_legal` (`database/actualizacion_v13_tramos_legales.sql`). Los días crecen con la antigüedad: cada tramo tiene más días que el anterior (`database/actualizacion_v14_tramos_crecientes.sql`); por eso `saveRules` guarda primero los tramos que suben, del último al primero, después los que bajan y al final los nuevos. Quien ingresó hasta el 1 de julio inclusive recibe los días completos de su tramo; después rigen los artículos 151 y 153 (`vacationDaysFor` en `data/legal.js` y `vacation_entitlement_days` en `database/actualizacion_v15_ingreso_julio.sql`).
+- **Sueldos:** empleado, período, tipo de pago, monto neto (entero, de 1 a 100.000.000; restricción `payroll_records_net_amount_max` en `database/actualizacion_v11_monto_maximo.sql`) y recibo PDF de hasta 5 MB.
 
 ### Base de datos
 
-El esquema completo, con políticas y funciones, está en `database/schema.sql`. Los datos de prueba están en `database/seed_prueba.sql` y un año completo de datos de demostración en `database/datos_demo_anual.sql`. Para proyectos existentes, aplicar en orden `database/actualizacion_fichajes.sql`, `database/actualizacion_admin_notificaciones.sql` y `database/actualizacion_planes_perfil_fichadas.sql`; los cambios también se integran en `schema.sql`.
+El esquema completo, con políticas y funciones, está en `database/schema.sql`. Los datos de prueba están en `database/seed_prueba.sql` y un año completo de datos de demostración en `database/datos_demo_anual.sql`. Para proyectos existentes, aplicar en orden `database/actualizacion_fichajes.sql`, `database/actualizacion_admin_notificaciones.sql`, `database/actualizacion_planes_perfil_fichadas.sql`, `database/actualizacion_modulos_demos.sql`, `database/actualizacion_resultado_solicitudes.sql`, `database/actualizacion_v2_planes.sql`, `database/actualizacion_v2_1.sql`, `database/actualizacion_v2_2.sql` y `database/actualizacion_v3_jerarquia.sql`; los cambios también se integran en `schema.sql`. `database/datos_demo_jerarquia.sql` agrega datos de demostración de la jerarquía: dos sucursales y una cuenta de Encargado.
 
 ## Accesibilidad y calidad
 
@@ -188,6 +197,7 @@ El esquema completo, con políticas y funciones, está en `database/schema.sql`.
 ## Reglas de la versión 2
 
 - Fechas, meses y horas: usar `DateField`, `MonthField` y `TimeField`; nunca `<input type="date|month|time">`.
+- Números enteros con flechas (planes, reglas de negocio, tramos de vacaciones, monto neto de sueldos): usar `components/StepperInput.jsx`. Va de a 1 entre `min` (1 por defecto) y `max`, avisa el valor nuevo con `onStep(name, valor)` y con `error` se marca en rojo; `stepperValidityMessage` arma el mensaje cuando el navegador lo marca inválido. No usar las flechas nativas de `type="number"`.
 - Desplegables de empleado: el texto de cada opción es `employeeOptionLabel(employee)` ("Nombre — CUIL ..."), de `data/employeeDirectory.js`.
 - Campos de formulario: clase `fieldClass` de `components/fieldStyles.js`. El alto de todos los campos sale de `--field-height` en `styles.css` (inputs, selects, desplegables y la clase `hr-field`); no fijar `h-9`, `py-2.5` ni alturas propias.
 - Datos del empleado en tablas y listas: usar `EmployeeIdentity` pasando `employeeId`; muestra siempre "Leg. #N • Puesto • Área" tomado del directorio, con el mismo avatar y tamaño de letra.
@@ -208,3 +218,22 @@ El esquema completo, con políticas y funciones, está en `database/schema.sql`.
 - Un módulo nuevo se agrega en `planModules` (`lib/plans.js`), en la restricción `plans_modules_valid` y en `admin_update_plan`. Las rutas del panel se asocian al módulo por su segundo segmento (`/employer/<módulo>`).
 - `main.jsx` redirige las rutas viejas en castellano (`/empleador/...`, `/empleado/...`, `/precios`, `/nueva-contrasena`, etc.) a las nuevas, porque las notificaciones guardadas en la base y los correos ya enviados las usan.
 
+
+## Jerarquía de la empresa
+
+Dentro de cada organización conviven dos niveles de gestión. El administrador del sistema no cambia.
+
+| Usuario | Rol en la base | Lo crea | Alcance | Puede crear |
+| --- | --- | --- | --- | --- |
+| Administrador | `system_admins` | Se da de alta desde el SQL Editor | Toda la plataforma | Empresas con su cuenta Empresa |
+| Empresa | `company` | El administrador | Toda su organización | Encargados y empleados |
+| Encargado | `manager` | La Empresa | Su sucursal, sin otros Encargados | Empleados de su sucursal |
+| Empleado | `employee` | La Empresa o su Encargado | Sus propios datos | — |
+
+- El Encargado se define por su puesto: un puesto con `job_positions.is_manager` en verdadero convierte en Encargado a quienes lo ocupan. Al cambiar el puesto de un empleado o el flag del puesto, los disparadores `employees_sync_account_role` y `job_positions_sync_roles` ajustan el rol de la cuenta.
+- La sucursal del Encargado sale de su propia ficha de empleado (`private.current_branch_id()`). Las políticas de las tablas operativas comparan contra `private.employee_branch(employee_id)`, así que el recorte lo hace la base y no la interfaz.
+- El Encargado gestiona solo a los empleados de su sucursal que no ocupan un puesto de Encargado; a los Encargados, él incluido, los gestiona la Empresa. Ve a toda su sucursal, pero modifica solo a quienes gestiona: `private.in_scope` y `private.managed_employee_ids()` dan el alcance de escritura y `scoped_employee_ids()` el de lectura (`database/actualizacion_v16_encargados.sql`). En la interfaz, `canManageEmployee(employee)` de `lib/store.js` filtra desplegables y acciones. La solicitud de un Encargado notifica solo a la Empresa.
+- Solo la Empresa modifica reglas de negocio, puestos, áreas, sucursales, tipos de turno y tramos de vacaciones. El Encargado los lee para operar.
+- La cuenta Empresa no tiene ficha de empleado: su nombre visible es fijo y no usa foto de perfil. El disparador `user_accounts_lock_company_profile` lo garantiza aunque la petición llegue por fuera de la interfaz. Solo cambia su email y su contraseña.
+- Las solicitudes de franco y vacaciones notifican a la Empresa y al Encargado de la sucursal del empleado (`private.notify_supervisors`).
+- En las funciones de la base, `private.is_company()`, `private.is_manager()` y `private.is_staff()` distinguen quién llama, y `private.in_scope(employee_id)` resuelve si el empleado entra en su alcance. `private.is_employer()` quedó como alias de `is_staff()` por compatibilidad.

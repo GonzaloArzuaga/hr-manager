@@ -11,6 +11,7 @@
 import {
   authErrorMessage,
   corsHeaders,
+  cuilValido,
   generatePassword,
   getCaller,
   isEmail,
@@ -41,8 +42,14 @@ Deno.serve(async (req) => {
     const legalName = String(body.legalName ?? "").trim();
     const employerName = String(body.employerName ?? "").trim();
     const email = String(body.employerEmail ?? "").trim().toLowerCase();
-    if (!legalName || !employerName || !email) return json({ error: "Completá todos los campos obligatorios." }, 400);
+    // El CUIT es la credencial con la que ingresa la cuenta Empresa, igual
+    // que el CUIL para el empleado, así que es obligatorio: sin él la cuenta
+    // nacería sin forma de entrar.
+    const taxId = String(body.taxId ?? "").replace(/\D/g, "");
+    if (!legalName || !employerName || !email || !taxId) return json({ error: "Completá todos los campos obligatorios." }, 400);
     if (!isEmail(email)) return json({ error: "El email no es válido." }, 400);
+    if (taxId.length !== 11) return json({ error: "El CUIT debe tener 11 dígitos." }, 400);
+    if (!cuilValido(taxId)) return json({ error: "El CUIT no es válido: el dígito verificador no corresponde." }, 400);
 
     const { data: existing } = await admin.from("companies").select("id").ilike("legal_name", legalName).maybeSingle();
     if (existing) return json({ error: "Ya existe una empresa con esa razón social." }, 400);
@@ -62,6 +69,7 @@ Deno.serve(async (req) => {
       p_legal_name: legalName,
       p_employer_email: email,
       p_employer_name: employerName,
+      p_tax_id: taxId || null,
     });
     if (companyError) {
       await admin.auth.admin.deleteUser(created.user.id);
@@ -83,11 +91,11 @@ Deno.serve(async (req) => {
       .from("user_accounts")
       .select("id, auth_user_id, email")
       .eq("company_id", companyId)
-      .eq("role", "employer")
+      .eq("role", "company")
       .order("id")
       .limit(1)
       .maybeSingle();
-    if (!account) return json({ error: "La empresa no tiene empleador." }, 404);
+    if (!account) return json({ error: "La empresa no tiene una cuenta Empresa." }, 404);
 
     const password = generatePassword();
     const { error } = await admin.auth.admin.updateUserById(account.auth_user_id, { password });

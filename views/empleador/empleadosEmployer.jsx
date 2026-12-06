@@ -10,9 +10,16 @@ import ActiveStaffingCard from "../../components/cards/empleador/ActiveStaffingC
 import AverageTenureCard from "../../components/cards/empleador/AverageTenureCard";
 import DepartmentDistributionCard from "../../components/cards/empleador/DepartmentDistributionCard";
 import { empleadosData } from "../../data/empleadosData";
+import { cuilValido, hiringAgeError } from "../../data/legal";
 import { usePagination } from "../../hooks/usePagination";
-import { createEmployee, setEmployeeStatus, updateEmployee } from "../../lib/api";
-import { store } from "../../lib/store";
+import {
+  createEmployee,
+  fetchVacationOnTermination,
+  setEmployeeStatus,
+  updateEmployee,
+} from "../../lib/api";
+import { toDateKey } from "../../lib/format";
+import { canManageEmployee, store } from "../../lib/store";
 import Select from "../../components/Select";
 import SuggestInput from "../../components/SuggestInput";
 
@@ -33,6 +40,9 @@ const initialForm = {
   birthDate: "",
   hireDate: "",
 };
+
+// El Encargado trabaja sobre una única sucursal: la suya viene fijada.
+const newEmployeeForm = () => ({ ...initialForm, branch: store.isManager ? store.branch?.name ?? "" : "" });
 function Icon({ children, className = "h-4 w-4" }) {
   return (
     <svg
@@ -47,6 +57,45 @@ function Icon({ children, className = "h-4 w-4" }) {
     >
       {children}
     </svg>
+  );
+}
+
+// Límites de los calendarios: nacimiento hasta 80 años atrás y no futuro;
+// ingreso desde 70 años atrás y hasta una semana adelante.
+function dateKeyFrom({ years = 0, days = 0 }) {
+  const date = new Date();
+  date.setFullYear(date.getFullYear() + years);
+  date.setDate(date.getDate() + days);
+  return toDateKey(date);
+}
+
+function dateLimits() {
+  return {
+    birthMin: dateKeyFrom({ years: -80 }),
+    birthMax: dateKeyFrom({}),
+    hireMin: dateKeyFrom({ years: -70 }),
+    hireMax: dateKeyFrom({ days: 7 }),
+  };
+}
+
+// Estilo y mensaje de los campos de fecha cuando falla la edad mínima de contratación
+const invalidDateClasses = "!border-red-400 !bg-red-50/60 ring-1 ring-red-400";
+
+function dateFieldError(ageError, fieldName, id) {
+  const invalid = Boolean(ageError?.fields.includes(fieldName));
+  return {
+    invalid,
+    props: invalid ? { "aria-invalid": true, "aria-describedby": id } : {},
+    // El mensaje va debajo del último campo marcado, para no repetirlo
+    showMessage: invalid && ageError.fields.at(-1) === fieldName,
+  };
+}
+
+function AgeErrorMessage({ id, message }) {
+  return (
+    <span className="mt-1 block text-[0.5625rem] font-medium text-red-600" id={id} role="alert">
+      {message}
+    </span>
   );
 }
 
@@ -79,6 +128,11 @@ function EditEmployeeDialog({ employee, roleOptions, departmentOptions, branchOp
   });
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const ageError = hiringAgeError(form.birthDate, form.hireDate);
+  const ageErrorId = `edit-employee-${employee.dbId}-age-error`;
+  const limits = useMemo(dateLimits, []);
+  const birthCheck = dateFieldError(ageError, "birthDate", ageErrorId);
+  const hireCheck = dateFieldError(ageError, "hireDate", ageErrorId);
 
   useEffect(() => {
     const onKey = (event) => event.key === "Escape" && onClose();
@@ -97,8 +151,14 @@ function EditEmployeeDialog({ employee, roleOptions, departmentOptions, branchOp
       setError("El CUIL debe tener 11 dígitos.");
       return;
     }
-    if (form.hireDate < form.birthDate) {
-      setError("La fecha de ingreso no puede ser anterior a la fecha de nacimiento.");
+    // El CUIL es la credencial de ingreso: si el dígito verificador no cierra,
+    // esa persona no va a poder entrar nunca.
+    if (!cuilValido(form.cuil)) {
+      setError("El CUIL no es válido: revisá los números, el dígito verificador no coincide.");
+      return;
+    }
+    if (ageError) {
+      toast.error(ageError.message);
       return;
     }
     setSaving(true);
@@ -161,10 +221,32 @@ function EditEmployeeDialog({ employee, roleOptions, departmentOptions, branchOp
             <input className={field} name="collectiveAgreement" onChange={update} placeholder="Opcional" value={form.collectiveAgreement} />
           </label>
           <label className={label}>Fecha de nacimiento *
-            <DateField className={field} defaultView="years" name="birthDate" onChange={update} required  value={form.birthDate} />
+            <DateField
+              {...birthCheck.props}
+              className={`${field} ${birthCheck.invalid ? invalidDateClasses : ""}`}
+              defaultView="years"
+              max={limits.birthMax}
+              min={limits.birthMin}
+              name="birthDate"
+              showToday={false}
+              onChange={update}
+              required
+              value={form.birthDate}
+            />
+            {birthCheck.showMessage && <AgeErrorMessage id={ageErrorId} message={ageError.message} />}
           </label>
           <label className={label}>Fecha de ingreso *
-            <DateField className={field} name="hireDate" onChange={update} required  value={form.hireDate} />
+            <DateField
+              {...hireCheck.props}
+              className={`${field} ${hireCheck.invalid ? invalidDateClasses : ""}`}
+              max={limits.hireMax}
+              min={limits.hireMin}
+              name="hireDate"
+              onChange={update}
+              required
+              value={form.hireDate}
+            />
+            {hireCheck.showMessage && <AgeErrorMessage id={ageErrorId} message={ageError.message} />}
           </label>
         </div>
         {error && <p className="mt-3 text-[0.625rem] font-medium text-red-600" role="alert">{error}</p>}
@@ -183,7 +265,7 @@ function EditEmployeeDialog({ employee, roleOptions, departmentOptions, branchOp
 
 export default function EmpleadosEmployer() {
   const [employees, setEmployees] = useState(empleadosData.employees);
-  const [form, setForm] = useState(initialForm);
+  const [form, setForm] = useState(newEmployeeForm);
   const [activeTab, setActiveTab] = useState("Todos");
   const [search, setSearch] = useState("");
   const [department, setDepartment] = useState("");
@@ -217,8 +299,18 @@ export default function EmpleadosEmployer() {
       ...employees.map((employee) => employee.department),
     ]),
   ].filter(Boolean).sort();
-  const roleOptions = [...new Set([...empleadosData.roles, ...employees.map((e) => e.role)])].filter(Boolean).sort();
-  const branchOptions = [...new Set([...empleadosData.branches, ...employees.map((e) => e.branch)])].filter(Boolean).sort();
+  // El Encargado solo da de alta empleados de su sucursal y nunca otros
+  // encargados: su lista de puestos excluye los habilitados como Encargado.
+  const managerPositions = new Set(
+    (store.raw?.jobPositions ?? []).filter((position) => position.is_manager).map((position) => position.name),
+  );
+  const roleOptions = [...new Set([...empleadosData.roles, ...employees.map((e) => e.role)])]
+    .filter(Boolean)
+    .filter((role) => !store.isManager || !managerPositions.has(role))
+    .sort();
+  const branchOptions = store.isManager
+    ? [store.branch?.name].filter(Boolean)
+    : [...new Set([...empleadosData.branches, ...employees.map((e) => e.branch)])].filter(Boolean).sort();
 
   const visibleEmployees = useMemo(() => {
     const normalizedSearch = normalize(search.trim());
@@ -247,6 +339,11 @@ export default function EmpleadosEmployer() {
     totalPages,
   } = usePagination(visibleEmployees, pageSize);
 
+  const ageError = hiringAgeError(form.birthDate, form.hireDate);
+  const birthCheck = dateFieldError(ageError, "birthDate", "new-employee-age-error");
+  const limits = useMemo(dateLimits, []);
+  const hireCheck = dateFieldError(ageError, "hireDate", "new-employee-age-error");
+
   function handleChange(event) {
     const { name, value } = event.target;
     setForm((current) => ({ ...current, [name]: value }));
@@ -254,7 +351,7 @@ export default function EmpleadosEmployer() {
   }
 
   function clearForm() {
-    setForm(initialForm);
+    setForm(newEmployeeForm());
     setShowPassword(true);
     setMessage("");
   }
@@ -271,8 +368,12 @@ export default function EmpleadosEmployer() {
       setMessage("Ingresá un CUIL con el formato XX-XXXXXXXX-X.");
       return;
     }
-    if (form.hireDate < form.birthDate) {
-      setMessage("La fecha de ingreso no puede ser anterior a la fecha de nacimiento.");
+    if (!cuilValido(form.cuil)) {
+      setMessage("El CUIL no es válido: revisá los números, el dígito verificador no coincide.");
+      return;
+    }
+    if (ageError) {
+      toast.error(ageError.message);
       return;
     }
     const password = form.password;
@@ -290,7 +391,7 @@ export default function EmpleadosEmployer() {
       setDepartment("");
       setSearch("");
       const name = form.name.trim();
-      setForm(initialForm);
+      setForm(newEmployeeForm());
       setMessage(
         `${name} fue dado de alta. Entregale su contraseña provisoria (${password}); deberá cambiarla en su primer ingreso.`,
       );
@@ -302,16 +403,38 @@ export default function EmpleadosEmployer() {
   }
 
   async function changeStatus(employee, status) {
-    if (
-      status === "inactive" &&
-      !(await confirmDialog({
-        title: "Dar de baja",
-        message: `¿Dar de baja a ${employee.name}? No va a poder ingresar al sistema, pero se conserva todo su historial.`,
-        confirmLabel: "Dar de baja",
-        tone: "danger",
-      }))
-    ) {
-      return;
+    if (status === "inactive") {
+      // Artículo 156: al extinguirse el contrato corresponde la indemnización
+      // por las vacaciones proporcionales a la fracción del año trabajada. El
+      // sistema no liquida, pero muestra el número antes de confirmar.
+      let detalle = "";
+      try {
+        const proporcional = await fetchVacationOnTermination(employee.dbId);
+        if (proporcional) {
+          const pendientes = Number(proporcional.pending_days ?? 0);
+          detalle =
+            `\n\nVacaciones proporcionales (artículo 156): trabajó ` +
+            `${proporcional.days_worked} de ${proporcional.days_in_year} días del año, ` +
+            `así que le corresponden ${proporcional.proportional_days} días. ` +
+            (pendientes > 0
+              ? `Ya gozó ${proporcional.already_taken}, quedan ${proporcional.pending_days} por liquidar.`
+              : `Ya gozó ${proporcional.already_taken}: no quedan días por liquidar.`);
+        }
+      } catch {
+        // Si no se puede calcular, la baja sigue siendo posible.
+      }
+      if (
+        !(await confirmDialog({
+          title: "Dar de baja",
+          message:
+            `¿Dar de baja a ${employee.name}? No va a poder ingresar al sistema, pero se conserva todo su historial.` +
+            detalle,
+          confirmLabel: "Dar de baja",
+          tone: "danger",
+        }))
+      ) {
+        return;
+      }
     }
     setStatusUpdating(employee.id);
     setMessage("");
@@ -472,25 +595,32 @@ export default function EmpleadosEmployer() {
                 <label className="block text-[0.6875rem] font-semibold text-slate-700">
                   Fecha de Nacimiento <span aria-hidden="true" className="text-red-600">*</span>
                   <DateField
-                    className={inputClasses()}
+                    {...birthCheck.props}
+                    className={`${inputClasses()} ${birthCheck.invalid ? invalidDateClasses : ""}`}
                     defaultView="years"
-                    max={new Date().toISOString().slice(0, 10)}
+                    max={limits.birthMax}
+                    min={limits.birthMin}
                     name="birthDate"
+                    showToday={false}
                     onChange={handleChange}
                     required
                     value={form.birthDate}
                   />
+                  {birthCheck.showMessage && <AgeErrorMessage id="new-employee-age-error" message={ageError.message} />}
                 </label>
                 <label className="block text-[0.6875rem] font-semibold text-slate-700">
                   Fecha de Ingreso <span aria-hidden="true" className="text-red-600">*</span>
                   <DateField
-                    className={inputClasses()}
-                    max={new Date().toISOString().slice(0, 10)}
+                    {...hireCheck.props}
+                    className={`${inputClasses()} ${hireCheck.invalid ? invalidDateClasses : ""}`}
+                    max={limits.hireMax}
+                    min={limits.hireMin}
                     name="hireDate"
                     onChange={handleChange}
                     required
                     value={form.hireDate}
                   />
+                  {hireCheck.showMessage && <AgeErrorMessage id="new-employee-age-error" message={ageError.message} />}
                 </label>
               </div>
               <div className="flex flex-wrap items-center justify-end gap-2">
@@ -632,7 +762,7 @@ export default function EmpleadosEmployer() {
                                   ? "bg-slate-100 text-slate-600"
                                   : "bg-amber-50 text-amber-700"
                             }`}
-                            disabled={statusUpdating === employee.id}
+                            disabled={statusUpdating === employee.id || !canManageEmployee(employee)}
                             id={`status-${employee.id}`}
                             onChange={(event) => changeStatus(employee, event.target.value)}
                             value={employee.employmentStatus}
@@ -643,6 +773,7 @@ export default function EmpleadosEmployer() {
                           </Select>
                         </td>
                         <td className="px-3 py-2.5 text-right">
+                          {canManageEmployee(employee) && (
                           <button
                             aria-label={`Editar a ${employee.name}`}
                             className="inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold text-blue-700 hover:bg-blue-50"
@@ -654,6 +785,7 @@ export default function EmpleadosEmployer() {
                             </Icon>
                             Editar
                           </button>
+                          )}
                         </td>
                       </tr>
                     ))}

@@ -75,3 +75,21 @@ export function authErrorMessage(message = "") {
     ? "Ya existe una cuenta con ese email."
     : "No se pudo crear la cuenta.";
 }
+
+// Dígito verificador del CUIL y del CUIT: pesos 5,4,3,2,7,6,5,4,3,2 sobre los
+// diez primeros dígitos, y el verificador es 11 menos el resto de dividir la
+// suma por 11. Un once da cero y un diez no existe.
+const PESOS_CUIL = [5, 4, 3, 2, 7, 6, 5, 4, 3, 2];
+
+export function cuilValido(valor: unknown) {
+  const cuil = String(valor ?? "").replace(/\D/g, "");
+  if (!/^\d{11}$/.test(cuil)) return false;
+  const suma = PESOS_CUIL.reduce(
+    (total, peso, indice) => total + Number(cuil[indice]) * peso,
+    0,
+  );
+  const resto = 11 - (suma % 11);
+  if (resto === 10) return false;
+  const digito = resto === 11 ? 0 : resto;
+  return digito === Number(cuil[10]);
+}

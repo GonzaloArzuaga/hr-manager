@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
 import { supabase } from "./lib/supabaseClient";
-import { hydrate, loadAccount, store } from "./lib/store";
+import { hydrate, loadAccount, panelRoleFor, store } from "./lib/store";
 import { currentPath, interceptLinks, navigate, usePath } from "./lib/router";
 import AppShell from "./components/AppShell";
 import FeedbackHost from "./components/FeedbackHost";
@@ -18,6 +18,8 @@ const publicViews = {
   "/home": () => import("./views/landing"),
   "/about": () => import("./views/about"),
   "/price": () => import("./views/price"),
+  "/privacidad": () => import("./views/privacy"),
+  "/cookies": () => import("./views/cookies"),
   "/login": () => import("./views/login"),
   "/login/recover": () => import("./views/recoverPassword"),
   "/login/change-password": () => import("./views/newPassword"),
@@ -53,11 +55,15 @@ const adminViews = {
   "/admin/configuration": () => import("./views/participante/configuration"),
 };
 
+// La configuración se comparte, pero su contenido depende del tipo de usuario:
+// solo la Empresa ve las reglas de negocio y los catálogos.
+const configurationProps = (account) => ({ userType: account.role });
+
 const viewProps = {
-  "/employer/configuration": { userType: "employer" },
-  "/configuracion": { userType: "employer" },
-  "/employee/configuration": { userType: "employee" },
-  "/admin/configuration": { userType: "admin" },
+  "/employer/configuration": configurationProps,
+  "/configuracion": configurationProps,
+  "/employee/configuration": configurationProps,
+  "/admin/configuration": configurationProps,
 };
 
 // Rutas de versiones anteriores (en castellano). Siguen funcionando porque hay
@@ -105,13 +111,21 @@ async function freshData(force = false) {
 }
 
 function homeFor(account) {
-  if (account.role === "admin") return "/admin";
-  return account.role === "employer" ? "/employer" : "/employee";
+  const panel = panelRoleFor(account.role);
+  if (panel === "admin") return "/admin";
+  return panel === "employer" ? "/employer" : "/employee";
 }
 
+// El Encargado tiene dos módulos: la gestión de su sucursal (/employer) y sus
+// propios datos como empleado (/employee). La configuración es una sola.
+const { "/employee/configuration": _employeeConfiguration, ...ownDataViews } = employeeViews;
+const managerViews = { ...employerViews, ...ownDataViews };
+
 function viewsFor(account) {
-  if (account.role === "admin") return adminViews;
-  return account.role === "employer" ? employerViews : employeeViews;
+  const panel = panelRoleFor(account.role);
+  if (panel === "admin") return adminViews;
+  if (account.role === "manager") return managerViews;
+  return panel === "employer" ? employerViews : employeeViews;
 }
 
 function isKnownPath(path) {
@@ -123,6 +137,12 @@ function isKnownPath(path) {
       path === "/login/change-temporary-password" ||
       legacyTarget(path),
   );
+}
+
+// Pantallas que requieren sesión. Al salir de ellas hacia una pública (con un
+// enlace o con el botón Atrás), la sesión se cierra.
+function isPrivatePath(path) {
+  return isKnownPath(path) && !publicViews[path] && !legacyTarget(path);
 }
 
 async function resolveRoute(path) {
@@ -186,7 +206,8 @@ async function resolveRoute(path) {
   // Módulos que no incluye el plan de la empresa
   if (!hasModule(moduleForPath(path))) return { redirect: homeFor(account) };
   loadNotifications();
-  return { load: views[path], props: viewProps[path], shell: true };
+  const props = viewProps[path];
+  return { load: views[path], props: typeof props === "function" ? props(account) : props, shell: true };
 }
 
 // En las páginas públicas se piden de entrada los planes (Precios) y se prepara el
@@ -204,6 +225,7 @@ function App() {
   const path = usePath();
   const [state, setState] = useState({ status: "loading" });
   const [pending, setPending] = useState(false);
+  const lastPathRef = useRef(null);
 
   // Los enlaces internos cambian de sección sin recargar la página
   useEffect(() => interceptLinks(isKnownPath), []);
@@ -215,7 +237,17 @@ function App() {
   useEffect(() => {
     let cancelled = false;
     setPending(true);
-    resolveRoute(path)
+    const previousPath = lastPathRef.current;
+    // Las rutas viejas solo redirigen: no cuentan como salir del panel
+    if (!legacyTarget(path)) lastPathRef.current = path;
+    const leavingPanel =
+      previousPath && isPrivatePath(previousPath) && !legacyTarget(path) && !isPrivatePath(path);
+    // Se espera el cierre antes de resolver la ruta, para que /login no devuelva al panel
+    const signOutFirst = leavingPanel
+      ? supabase.auth.signOut({ scope: "local" }).catch(() => {})
+      : Promise.resolve();
+    signOutFirst
+      .then(() => resolveRoute(path))
       .then(async (route) => {
         if (cancelled) return;
         if (route.redirect) {

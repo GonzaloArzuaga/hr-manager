@@ -1,3 +1,4 @@
+import { holidayOn } from "../lib/store";
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useExclusiveOverlay } from "../lib/overlays";
@@ -6,6 +7,7 @@ import { CalendarIcon, ChevronLeftIcon, ChevronRightIcon, ClockIcon } from "./ic
 // Campos de fecha, mes y hora propios del sistema. Reemplazan a los <input type="date">,
 // "month" y "time" del navegador para que todos se vean igual que los desplegables.
 // Se usan igual que un input: value, onChange, name, required, min, max y disabled.
+// DateField acepta además showToday={false} para ocultar el botón «Hoy».
 // value usa el mismo formato que los nativos: "AAAA-MM-DD", "AAAA-MM" y "HH:MM".
 
 const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
@@ -184,6 +186,7 @@ export function DateField({
   openAt,
   placeholder = "DD/MM/AAAA",
   required = false,
+  showToday = true,
   value = "",
   ...rest
 }) {
@@ -332,18 +335,27 @@ export function DateField({
                 {Array.from({ length: daysInMonth }, (_, index) => {
                   const key = `${cursor.year}-${pad(cursor.month + 1)}-${pad(index + 1)}`;
                   const off = outOfRange(key);
+                  // El feriado se marca pero no bloquea la fecha.
+                  const holiday = holidayOn(key);
                   return (
                     <button
-                      aria-label={toDisplayDate(key)}
+                      aria-label={`${toDisplayDate(key)}${holiday ? `, feriado: ${holiday.name}` : ""}`}
                       aria-pressed={key === value}
-                      className={`flex h-7 items-center justify-center rounded-lg transition ${cellClass(key === value, off, key === today)}`}
+                      className={`relative flex h-7 items-center justify-center rounded-lg transition ${cellClass(key === value, off, key === today)} ${holiday && key !== value && !off ? "text-amber-900" : ""}`}
                       data-date={key}
                       disabled={off}
                       key={key}
                       onClick={() => choose(key)}
+                      title={holiday ? holiday.name : undefined}
                       type="button"
                     >
                       {index + 1}
+                      {holiday && key !== value && !off && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute bottom-0.5 left-1/2 h-1 w-1 -translate-x-1/2 rounded-full bg-amber-500"
+                        />
+                      )}
                     </button>
                   );
                 })}
@@ -394,15 +406,17 @@ export function DateField({
             </div>
           )}
 
-          <div className="mt-2 flex items-center justify-between border-t border-slate-100 pt-2 text-[0.625rem] font-semibold">
-            <button
-              className="rounded-md px-2 py-1 text-blue-700 transition hover:bg-blue-50 disabled:text-slate-300"
-              disabled={outOfRange(today)}
-              onClick={() => choose(today)}
-              type="button"
-            >
-              Hoy
-            </button>
+          <div className="mt-2 flex items-center justify-between border-t border-slate-100 pt-2 text-[0.625rem] font-semibold empty:hidden">
+            {showToday && (
+              <button
+                className="rounded-md px-2 py-1 text-blue-700 transition hover:bg-blue-50 disabled:text-slate-300"
+                disabled={outOfRange(today)}
+                onClick={() => choose(today)}
+                type="button"
+              >
+                Hoy
+              </button>
+            )}
             {!required && value && (
               <button
                 className="rounded-md px-2 py-1 text-slate-500 transition hover:bg-slate-100"

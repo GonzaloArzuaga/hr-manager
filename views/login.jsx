@@ -12,13 +12,13 @@ export default function Login() {
   async function handleSubmit(event) {
     event.preventDefault();
     const formData = new FormData(event.currentTarget);
-    const email = String(formData.get("email")).trim().toLowerCase();
+    const cuil = String(formData.get("cuil"));
     const password = String(formData.get("password"));
 
     setSubmitting(true);
     setNotice("");
     try {
-      await signIn(email, password);
+      await signIn(cuil, password);
       const account = await loadAccount();
       if (!account) {
         setNotice("Tu usuario no tiene una cuenta asociada. Pedile al administrador del sistema o a tu empleador que revise el alta.");
@@ -30,9 +30,9 @@ export default function Login() {
         ? "/login/change-temporary-password"
         : account.role === "admin"
           ? "/admin"
-          : account.role === "employer"
-            ? "/employer"
-            : "/employee";
+          : account.role === "employee"
+            ? "/employee"
+            : "/employer";
       navigate(destination, { replace: true });
     } catch (error) {
       setNotice(error.message);
@@ -58,19 +58,32 @@ export default function Login() {
             <div>
               <label
                 className="mb-1.5 block text-[0.625rem] font-semibold text-slate-700"
-                htmlFor="email"
+                htmlFor="cuil"
               >
-                Email
+                CUIL/CUIT
               </label>
               <input
                 autoComplete="username"
-                className="h-[1.9375rem] w-full rounded-md border border-slate-200 px-2.5 text-[0.625rem] text-slate-700 shadow-sm transition focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                id="email"
-                name="email"
-                onChange={() => setNotice("")}
-                placeholder="ejemplo@mail.com"
+                className="h-[1.9375rem] w-full rounded-md border border-slate-200 px-2.5 text-[0.625rem] tracking-wider text-slate-700 shadow-sm transition focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                id="cuil"
+                inputMode="numeric"
+                maxLength={13}
+                name="cuil"
+                onChange={(event) => {
+                  setNotice("");
+                  // Mensaje nativo del navegador, igual que el de campo obligatorio.
+                  const { value } = event.currentTarget;
+                  event.currentTarget.setCustomValidity(
+                    /\D/.test(value)
+                      ? "Ingresá el CUIL/CUIT sin puntos ni guiones. Ejemplo: 20123456789"
+                      : value && value.length !== 11
+                        ? "El CUIL/CUIT tiene 11 dígitos. Ejemplo: 20123456789"
+                        : "",
+                  );
+                }}
+                placeholder="20123456789"
                 required
-                type="email"
+                type="text"
               />
             </div>
             <div>

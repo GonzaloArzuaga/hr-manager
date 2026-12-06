@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from "react";
+import { canManageEmployee } from "../../lib/store";
 import { useExclusiveOverlay } from "../../lib/overlays";
 import { DateField, TimeField } from "../../components/DateTimeFields";
+import HolidaysWorkedCard from "../../components/cards/empleador/HolidaysWorkedCard";
 import { employeeOptionLabel } from "../../data/employeeDirectory";
 import { CheckIcon, DownloadIcon, UploadIcon } from "../../components/icons";
 import { confirmDialog, promptDialog, toast } from "../../lib/feedback";
@@ -535,7 +537,7 @@ export default function FichajeEmployer() {
                     value={form.employeeDbId}
                   >
                     <option value="">Seleccionar empleado...</option>
-                    {index.employees.map((employee) => (
+                    {index.employees.filter(canManageEmployee).map((employee) => (
                       <option key={employee.dbId} value={employee.dbId}>
                         {employeeOptionLabel(employee)}
                       </option>
@@ -650,6 +652,8 @@ export default function FichajeEmployer() {
               </div>
             </form>
           </section>
+
+          <HolidaysWorkedCard />
 
           <section aria-label="Resumen del día" className="grid grid-cols-1 gap-3 md:grid-cols-3">
             <article className="flex flex-col justify-between rounded-xl border border-slate-200/70 bg-white p-4 shadow-sm sm:p-5">
@@ -859,7 +863,7 @@ export default function FichajeEmployer() {
                           <button
                             aria-label={row.record ? `Corregir fichaje de ${row.employee.name}` : `Cargar fichaje de ${row.employee.name}`}
                             className="rounded-md p-1.5 transition-colors hover:bg-slate-100 hover:text-slate-800 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-slate-500"
-                            disabled={Boolean(dayOffMessages[row.type])}
+                            disabled={Boolean(dayOffMessages[row.type]) || !canManageEmployee(row.employee)}
                             onClick={() => loadRow(row)}
                             title={
                               dayOffMessages[row.type]
@@ -889,7 +893,7 @@ export default function FichajeEmployer() {
                           <button
                             aria-label={`Eliminar fichaje de ${row.employee.name}`}
                             className="rounded-md p-1.5 transition-colors hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-slate-500"
-                            disabled={!row.record}
+                            disabled={!row.record || !canManageEmployee(row.employee)}
                             onClick={() => removeRecord(row)}
                             title="Eliminar"
                             type="button"

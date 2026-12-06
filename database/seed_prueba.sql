@@ -21,7 +21,7 @@ DECLARE
 BEGIN
   -- Empresa, reglas por defecto, régimen de vacaciones y cuenta del empleador
   v_company := public.admin_create_company('Empresa Test SRL', 'empleador@test.com', 'Valeria Rossi');
-  SELECT id INTO v_employer FROM public.user_accounts WHERE company_id = v_company AND role = 'employer';
+  SELECT id INTO v_employer FROM public.user_accounts WHERE company_id = v_company AND role = 'company';
 
   INSERT INTO public.shift_types (company_id, code, name, starts_at, ends_at) VALUES
     (v_company, 'turno-manana', 'Turno Mañana', '06:00', '14:00'),
@@ -38,13 +38,13 @@ BEGIN
     RAISE EXCEPTION 'Primero creá el usuario empleado@test.com en Authentication > Users';
   END IF;
   v_emp := public.admin_create_employee(v_company, v_auth, 'Roberto Morales', 'empleado@test.com',
-    '20338291042', 'Logística', 'Sucursal Norte', 'Despachante', '1988-05-14', '2018-01-12');
+    '20338291044', 'Logística', 'Sucursal Norte', 'Despachante', '1988-05-14', '2018-01-12');
 
   -- Otros empleados de ejemplo, sin cuenta de acceso
   FOR r IN SELECT * FROM (VALUES
-    ('Sofía Valenzuela', 's.valenzuela@test.com', '27362018894', 'Operaciones', 'Centro Operativo', 'Supervisora de Planta', '1991-10-22'::date, '2019-04-04'::date),
-    ('Martín Aranda', 'm.aranda@test.com', '20294017738', 'Logística', 'Sucursal Norte', 'Operador de Autoelevador', '1982-03-03'::date, '2015-10-15'::date),
-    ('Lucía Paz', 'l.paz@test.com', '27401928441', 'Administración', 'Sede Central', 'Analista Contable', '1996-08-19'::date, '2023-03-01'::date)
+    ('Sofía Valenzuela', 's.valenzuela@test.com', '27362018892', 'Operaciones', 'Centro Operativo', 'Supervisora de Planta', '1991-10-22'::date, '2019-04-04'::date),
+    ('Martín Aranda', 'm.aranda@test.com', '20294017748', 'Logística', 'Sucursal Norte', 'Operador de Autoelevador', '1982-03-03'::date, '2015-10-15'::date),
+    ('Lucía Paz', 'l.paz@test.com', '27401928443', 'Administración', 'Sede Central', 'Analista Contable', '1996-08-19'::date, '2023-03-01'::date)
   ) AS t(name, email, cuil, dep, branch, pos, birth, hire) LOOP
     INSERT INTO public.departments (company_id, name) VALUES (v_company, r.dep)
       ON CONFLICT (company_id, name) DO UPDATE SET name = EXCLUDED.name RETURNING id INTO v_dep;
