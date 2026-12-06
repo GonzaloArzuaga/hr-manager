@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { canManageEmployee } from "../../lib/store";
 import FrancoDatePicker from "../../components/FrancoDatePicker";
 import { fieldClass } from "../../components/fieldStyles";
 import { useExclusiveOverlay } from "../../lib/overlays";
@@ -213,7 +214,7 @@ function RequestRow({ employee, request, onResolve, requiredNoticeDays }) {
         <StatusBadge status={request.status} />
       </td>
       <td className="whitespace-nowrap px-2 py-2.5 text-center sm:px-3">
-        {request.status === "Pendiente de revisión" ? (
+        {request.status === "Pendiente de revisión" && canManageEmployee(employee) ? (
           <div className="flex items-center justify-center gap-1">
             <button
               aria-label={`Aceptar franco de ${employee.name}`}
@@ -631,7 +632,7 @@ export default function FrancosEmployer() {
                   >
                     <option value="">Seleccionar empleado...</option>
                     {empleadosData.employees
-                      .filter((employee) => employee.status === "Activo")
+                      .filter((employee) => employee.status === "Activo" && canManageEmployee(employee))
                       .map((employee) => (
                         <option key={employee.id} value={employee.id}>
                           {employeeOptionLabel(employee)}

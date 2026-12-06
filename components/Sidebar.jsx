@@ -121,17 +121,33 @@ export function UserAvatar({ className = "h-6 w-6 text-[0.5625rem]" }) {
 // izquierda; en tablet y celular se muestra como cajón desplegable
 // (variant="drawer") desde la barra superior.
 export default function Sidebar({ activePath = "", variant = "desktop", onClose }) {
-  const role = store.panelRole ?? (store.isEmployer ? "employer" : "employee");
-  const items = navigationItems.filter(
-    (item) => item[role] && item.label !== "Configuración" && hasModule(moduleForPath(item[role])),
-  );
-  const configurationItem = navigationItems.find((item) => item.label === "Configuración" && item[role]);
+  const panelRole = store.panelRole ?? (store.isEmployer ? "employer" : "employee");
+  // El Encargado tiene dos grupos desplegables: la gestión de su sucursal y sus
+  // propios datos. Se abre el del módulo activo, que sale de la ruta. La
+  // configuración es siempre la del panel.
+  const activeModule = store.isManager && activePath.startsWith("/employee") ? "employee" : panelRole;
+  const groups = store.isManager
+    ? [
+        { key: "employer", title: "Gestión de Sucursal" },
+        { key: "employee", title: "Mis Datos" },
+      ]
+    : [{ key: panelRole, title: "Módulos Principales" }];
+  const itemsFor = (key) =>
+    navigationItems.filter(
+      (item) => item[key] && item.label !== "Configuración" && hasModule(moduleForPath(item[key])),
+    );
+  const configurationItem = navigationItems.find((item) => item.label === "Configuración" && item[panelRole]);
   const isDrawer = variant === "drawer";
   const [badges, setBadges] = useState({});
+  const [openGroups, setOpenGroups] = useState({ [activeModule]: true });
+
+  useEffect(() => {
+    setOpenGroups((current) => (current[activeModule] ? current : { ...current, [activeModule]: true }));
+  }, [activeModule]);
 
   // Solicitudes de demo sin responder (solo el administrador)
   useEffect(() => {
-    if (role !== "admin") return undefined;
+    if (panelRole !== "admin") return undefined;
     let active = true;
     const load = () =>
       countPendingDemoRequests().then((count) => active && setBadges((current) => ({ ...current, pendingDemos: count })));
@@ -141,7 +157,7 @@ export default function Sidebar({ activePath = "", variant = "desktop", onClose 
       active = false;
       window.removeEventListener("demo-requests-updated", load);
     };
-  }, [role]);
+  }, [panelRole]);
 
   return (
     <aside
@@ -168,7 +184,7 @@ export default function Sidebar({ activePath = "", variant = "desktop", onClose 
               </span>
             </div>
           </div>
-          {!isDrawer && role !== "admin" && <NotificationBell />}
+          {!isDrawer && panelRole !== "admin" && <NotificationBell />}
           {isDrawer && (
             <button
               aria-label="Cerrar menú"
@@ -184,50 +200,85 @@ export default function Sidebar({ activePath = "", variant = "desktop", onClose 
         </div>
 
         <nav aria-label="Navegación principal" className={`space-y-0.5 pt-3 ${isDrawer ? "px-2" : "px-1"}`}>
-          <p
-            className={`mb-1 px-2 font-bold uppercase tracking-wider text-slate-400/80 ${
-              isDrawer ? "text-[0.625rem]" : "text-[0.5rem]"
-            }`}
-          >
-            Módulos Principales
-          </p>
-          {items.map((item) => {
-            const href = item[role];
-            const isActive = activePath === href || (item.aliases ?? []).includes(activePath);
+          {groups.map((group) => {
+            const listId = `sidebar-group-${group.key}`;
+            const expanded = !store.isManager || Boolean(openGroups[group.key]);
             return (
-              <a
-                aria-current={isActive ? "page" : undefined}
-                className={`group flex items-center rounded-md font-medium transition-colors ${
-                  isDrawer ? "px-3 py-2.5 text-sm" : "px-2 py-1.5 text-[0.6875rem]"
-                } ${
-                  isActive
-                    ? "bg-[#3b475e] text-white shadow-sm"
-                    : "text-slate-300 hover:bg-[#2b3a50] hover:text-slate-100"
-                }`}
-                href={href}
-                key={item.label}
-                onClick={onClose}
-              >
-                <SidebarIcon
-                  className={`${isDrawer ? "mr-3 h-5 w-5" : "mr-2 h-3.5 w-3.5"} ${
-                    isActive ? "text-white" : "text-slate-300 group-hover:text-slate-200"
-                  }`}
-                  filled={item.filled}
-                  innerPath={item.innerPath}
-                  path={item.path}
-                />
-                <span>{item.label}</span>
-                {item.badge && badges[item.badge] > 0 && (
-                  <span
-                    aria-label={`${badges[item.badge]} sin responder`}
-                    className={`ml-auto rounded-full bg-amber-400 px-1.5 font-bold leading-relaxed text-slate-900 ${
-                      isDrawer ? "text-[0.6875rem]" : "text-[0.5rem]"
+              <div className={store.isManager ? "pb-1" : ""} key={group.key}>
+                {store.isManager ? (
+                  <button
+                    aria-controls={listId}
+                    aria-expanded={expanded}
+                    className={`flex w-full items-center justify-between rounded-md px-2 font-bold uppercase tracking-wider text-white transition-colors hover:bg-[#2b3a50] ${
+                      isDrawer ? "py-2 text-[0.6875rem]" : "py-1.5 text-[0.5625rem]"
+                    }`}
+                    onClick={() => setOpenGroups((current) => ({ ...current, [group.key]: !expanded }))}
+                    type="button"
+                  >
+                    {group.title}
+                    <svg
+                      aria-hidden="true"
+                      className={`h-3 w-3 transition-transform ${expanded ? "rotate-180" : ""}`}
+                      fill="none"
+                      stroke="currentColor"
+                      viewBox="0 0 24 24"
+                    >
+                      <path d="M19 9l-7 7-7-7" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" />
+                    </svg>
+                  </button>
+                ) : (
+                  <p
+                    className={`mb-1 px-2 font-bold uppercase tracking-wider text-slate-400/80 ${
+                      isDrawer ? "text-[0.625rem]" : "text-[0.5rem]"
                     }`}
                   >
-                    {badges[item.badge]}
-                  </span>
+                    {group.title}
+                  </p>
                 )}
-              </a>
+                {expanded && (
+                  <div className="space-y-0.5" id={listId}>
+                {itemsFor(group.key).map((item) => {
+                  const href = item[group.key];
+                  const isActive = activePath === href || (item.aliases ?? []).includes(activePath);
+                  return (
+                    <a
+                      aria-current={isActive ? "page" : undefined}
+                      className={`group flex items-center rounded-md font-medium transition-colors ${
+                        isDrawer ? "px-3 py-2.5 text-sm" : "px-2 py-1.5 text-[0.6875rem]"
+                      } ${
+                        isActive
+                          ? "bg-[#3b475e] text-white shadow-sm"
+                          : "text-slate-300 hover:bg-[#2b3a50] hover:text-slate-100"
+                      }`}
+                      href={href}
+                      key={item.label}
+                      onClick={onClose}
+                    >
+                      <SidebarIcon
+                        className={`${isDrawer ? "mr-3 h-5 w-5" : "mr-2 h-3.5 w-3.5"} ${
+                          isActive ? "text-white" : "text-slate-300 group-hover:text-slate-200"
+                        }`}
+                        filled={item.filled}
+                        innerPath={item.innerPath}
+                        path={item.path}
+                      />
+                      <span>{item.label}</span>
+                      {item.badge && badges[item.badge] > 0 && (
+                        <span
+                          aria-label={`${badges[item.badge]} sin responder`}
+                          className={`ml-auto rounded-full bg-amber-400 px-1.5 font-bold leading-relaxed text-slate-900 ${
+                            isDrawer ? "text-[0.6875rem]" : "text-[0.5rem]"
+                          }`}
+                        >
+                          {badges[item.badge]}
+                        </span>
+                      )}
+                    </a>
+                  );
+                })}
+                  </div>
+                )}
+              </div>
             );
           })}
         </nav>
@@ -235,7 +286,7 @@ export default function Sidebar({ activePath = "", variant = "desktop", onClose 
 
       <div className="border-t border-slate-700/50 p-3">
         {configurationItem && (() => {
-          const href = configurationItem[role];
+          const href = configurationItem[panelRole];
           const isActive = activePath === href || (configurationItem.aliases ?? []).includes(activePath);
           return (
             <a

@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { canManageEmployee } from "../../lib/store";
 import { employeeOptionLabel } from "../../data/employeeDirectory";
 import { CheckIcon } from "../../components/icons";
 import { confirmDialog, promptDialog, toast } from "../../lib/feedback";
@@ -170,14 +171,16 @@ function ScheduleTable({ onDelete, schedules }) {
                   </span>
                 </td>
                 <td className="px-5 py-3.5 text-right">
-                  <button
-                    aria-label={`Eliminar horario de ${employee.name}`}
-                    className="rounded p-1 text-rose-500 transition-colors hover:bg-rose-50 hover:text-rose-700"
-                    onClick={() => onDelete(schedule.id)}
-                    type="button"
-                  >
-                    <Icon className="text-sm" name="regular fa-trash-can" />
-                  </button>
+                  {canManageEmployee(employee) && (
+                    <button
+                      aria-label={`Eliminar horario de ${employee.name}`}
+                      className="rounded p-1 text-rose-500 transition-colors hover:bg-rose-50 hover:text-rose-700"
+                      onClick={() => onDelete(schedule.id)}
+                      type="button"
+                    >
+                      <Icon className="text-sm" name="regular fa-trash-can" />
+                    </button>
+                  )}
                 </td>
               </tr>
             );
@@ -307,7 +310,7 @@ export default function HorariosEmployer() {
   } = usePagination(filteredSchedules, pageSize);
 
   const assignableEmployees = horariosData.employees.filter(
-    (employee) => employee.status !== "Baja",
+    (employee) => employee.status !== "Baja" && canManageEmployee(employee),
   );
   const activeEmployees = horariosData.employees.filter(
     (employee) => employee.status === "Activo",

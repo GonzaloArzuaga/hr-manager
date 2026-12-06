@@ -11,6 +11,15 @@
 --   3. actualizacion_v5_feriados.sql     feriados y artículo 207
 --   4. actualizacion_v6_ingreso_cuil.sql ingreso por CUIL
 --   5. actualizacion_v7_validaciones.sql validaciones y Ley 27.802
+--   6. actualizacion_v8_demo_ip.sql      una solicitud de demo por IP
+--   7. actualizacion_v9_intentos_login.sql máximo 3 intentos de ingreso
+--   8. actualizacion_v10_orden_precios.sql orden de precios y límites de planes
+--   9. actualizacion_v11_monto_maximo.sql monto neto máximo de un pago
+--  10. actualizacion_v12_tramo_minimo.sql tramo mínimo de vacaciones de 7 días
+--  11. actualizacion_v13_tramos_legales.sql tramos del artículo 150 fijos
+--  12. actualizacion_v14_tramos_crecientes.sql días crecientes por tramo
+--  13. actualizacion_v15_ingreso_julio.sql licencia completa con ingreso hasta el 1/7
+--  14. actualizacion_v16_encargados.sql el Encargado no gestiona Encargados
 --
 -- Cada archivo sigue existiendo por separado, para quien ya tiene la base en
 -- producción y solo necesita aplicar la actualización que le falta.
@@ -5967,5 +5976,845 @@ BEGIN
   RAISE NOTICE '--------------------------------------------------------';
 END
 $aviso$;
+
+COMMIT;
+
+-- ####################################################################
+-- ## actualizacion_v8_demo_ip.sql
+-- ####################################################################
+
+-- =====================================================================
+-- HR Manager · actualización v8: una solicitud de demostración por IP
+-- =====================================================================
+--
+-- Requiere la actualización v7 aplicada.
+--
+-- El formulario «Agendar Demo Guiada» de /price acepta una solicitud por
+-- dirección IP cada 24 horas. Reenviar con el mismo email sigue permitido:
+-- actualiza la solicitud pendiente en lugar de crear otra.
+--
+-- La IP sale de los encabezados que el gateway de Supabase le pasa a
+-- PostgREST. Si no llega (por ejemplo, desde el SQL Editor), no se limita.
+-- =====================================================================
+
+BEGIN;
+
+ALTER TABLE public.demo_requests ADD COLUMN IF NOT EXISTS request_ip TEXT
+  CHECK (char_length(request_ip) <= 64);
+CREATE INDEX IF NOT EXISTS demo_requests_ip_idx ON public.demo_requests (request_ip, created_at DESC);
+
+CREATE OR REPLACE FUNCTION public.request_demo(
+  p_email TEXT, p_plan_code TEXT DEFAULT NULL, p_contact_name TEXT DEFAULT NULL,
+  p_company_name TEXT DEFAULT NULL, p_message TEXT DEFAULT NULL
+)
+RETURNS TEXT
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_email TEXT := lower(btrim(COALESCE(p_email, '')));
+  v_plan TEXT := NULLIF(btrim(COALESCE(p_plan_code, '')), '');
+  v_headers JSON := NULLIF(current_setting('request.headers', true), '')::JSON;
+  v_ip TEXT;
+  v_existing BIGINT;
+BEGIN
+  -- cf-connecting-ip lo pone Cloudflare y el cliente no puede falsificarlo;
+  -- x-forwarded-for queda como respaldo.
+  v_ip := left(NULLIF(btrim(COALESCE(
+            v_headers ->> 'cf-connecting-ip',
+            v_headers ->> 'x-real-ip',
+            split_part(v_headers ->> 'x-forwarded-for', ',', 1)
+          )), ''), 64);
+
+  IF v_email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' OR char_length(v_email) > 254 THEN
+    RAISE EXCEPTION 'Ingresá un correo electrónico válido';
+  END IF;
+  IF v_plan IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.plans WHERE code = v_plan) THEN
+    v_plan := NULL;
+  END IF;
+  IF (SELECT count(*) FROM public.demo_requests WHERE created_at > now() - INTERVAL '1 hour') >= 60 THEN
+    RAISE EXCEPTION 'Recibimos muchas solicitudes en este momento. Probá de nuevo en un rato.';
+  END IF;
+
+  -- Serializa los envíos simultáneos de una misma IP para que no pasen dos
+  IF v_ip IS NOT NULL THEN
+    PERFORM pg_advisory_xact_lock(hashtext('request_demo:' || v_ip));
+  END IF;
+
+  SELECT id INTO v_existing
+    FROM public.demo_requests
+   WHERE lower(email) = v_email AND status = 'pending' AND created_at > now() - INTERVAL '1 day'
+   ORDER BY created_at DESC LIMIT 1;
+
+  IF v_existing IS NOT NULL THEN
+    UPDATE public.demo_requests
+       SET plan_code = COALESCE(v_plan, plan_code),
+           contact_name = COALESCE(NULLIF(left(btrim(p_contact_name), 120), ''), contact_name),
+           company_name = COALESCE(NULLIF(left(btrim(p_company_name), 160), ''), company_name),
+           message = COALESCE(NULLIF(left(btrim(p_message), 1000), ''), message)
+     WHERE id = v_existing;
+    RETURN 'updated';
+  END IF;
+
+  IF v_ip IS NOT NULL AND EXISTS (
+    SELECT 1 FROM public.demo_requests
+     WHERE request_ip = v_ip AND created_at > now() - INTERVAL '1 day'
+  ) THEN
+    RAISE EXCEPTION 'Ya recibimos una solicitud de demostración desde esta conexión. Un especialista se va a comunicar en las próximas horas.';
+  END IF;
+
+  INSERT INTO public.demo_requests (email, plan_code, contact_name, company_name, message, request_ip)
+  VALUES (v_email, v_plan,
+          NULLIF(left(btrim(COALESCE(p_contact_name, '')), 120), ''),
+          NULLIF(left(btrim(COALESCE(p_company_name, '')), 160), ''),
+          NULLIF(left(btrim(COALESCE(p_message, '')), 1000), ''),
+          v_ip);
+  RETURN 'created';
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.request_demo(TEXT, TEXT, TEXT, TEXT, TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.request_demo(TEXT, TEXT, TEXT, TEXT, TEXT) TO anon, authenticated;
+
+COMMIT;
+
+-- ####################################################################
+-- ## actualizacion_v9_intentos_login.sql
+-- ####################################################################
+
+-- =====================================================================
+-- HR Manager · actualización v9: máximo 3 intentos de ingreso
+-- =====================================================================
+--
+-- Requiere la actualización v8 aplicada y volver a desplegar la función
+-- login-cuil (supabase functions deploy login-cuil --no-verify-jwt).
+--
+-- Tres intentos fallidos con el mismo CUIL bloquean ese CUIL 15 minutos.
+-- Un ingreso correcto borra los intentos. Se cuentan también los CUIL que no
+-- existen, para que el bloqueo no revele cuáles están dados de alta.
+--
+-- Solo la función login-cuil (clave de servicio) usa estas funciones.
+-- =====================================================================
+
+BEGIN;
+
+CREATE TABLE IF NOT EXISTS public.login_attempts (
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  identifier TEXT NOT NULL CHECK (identifier ~ '^\d{11}$'),
+  request_ip TEXT CHECK (char_length(request_ip) <= 64),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS login_attempts_identifier_idx ON public.login_attempts (identifier, created_at DESC);
+
+ALTER TABLE public.login_attempts ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.login_attempts FROM anon, authenticated;
+
+-- Registra un intento antes de verificar la contraseña. Devuelve cuántos
+-- intentos quedan después de este y, si está bloqueado, los segundos que faltan.
+CREATE OR REPLACE FUNCTION public.register_login_attempt(p_identifier TEXT, p_ip TEXT DEFAULT NULL)
+RETURNS TABLE (allowed BOOLEAN, remaining INTEGER, retry_seconds INTEGER)
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  c_max CONSTANT INTEGER := 3;
+  c_window CONSTANT INTERVAL := INTERVAL '15 minutes';
+  v_count INTEGER;
+  v_oldest TIMESTAMPTZ;
+BEGIN
+  -- Serializa los intentos simultáneos sobre un mismo CUIL
+  PERFORM pg_advisory_xact_lock(hashtext('login:' || p_identifier));
+
+  DELETE FROM public.login_attempts WHERE created_at < now() - c_window;
+
+  SELECT count(*), min(created_at) INTO v_count, v_oldest
+    FROM public.login_attempts
+   WHERE identifier = p_identifier AND created_at > now() - c_window;
+
+  IF v_count >= c_max THEN
+    RETURN QUERY SELECT FALSE, 0,
+      GREATEST(1, ceil(extract(EPOCH FROM (v_oldest + c_window - now())))::INTEGER);
+    RETURN;
+  END IF;
+
+  INSERT INTO public.login_attempts (identifier, request_ip) VALUES (p_identifier, left(p_ip, 64));
+  RETURN QUERY SELECT TRUE, c_max - v_count - 1, 0;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.clear_login_attempts(p_identifier TEXT)
+RETURNS VOID
+LANGUAGE sql SECURITY DEFINER
+SET search_path = ''
+AS $$
+  DELETE FROM public.login_attempts WHERE identifier = p_identifier;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.register_login_attempt(TEXT, TEXT) FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public.clear_login_attempts(TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.register_login_attempt(TEXT, TEXT) TO service_role;
+GRANT EXECUTE ON FUNCTION public.clear_login_attempts(TEXT) TO service_role;
+
+COMMIT;
+
+-- ####################################################################
+-- ## actualizacion_v10_orden_precios.sql
+-- ####################################################################
+
+-- =====================================================================
+-- HR Manager · actualización v10: orden de precios y límites de los planes
+-- =====================================================================
+--
+-- Requiere la actualización v9 aplicada.
+--
+-- En el orden de sort_order (Operativo, Profesional, A medida), cada plan
+-- tiene que superar al anterior en precio mensual y en máximo de empleados.
+-- Solo el último plan puede quedar vacío (precio a convenir / sin límite).
+-- Los valores son de al menos 1.
+--
+-- Se valida con un disparador sobre la tabla, así vale para cualquier
+-- camino de escritura y no solo para admin_update_plan. Los mensajes son los
+-- mismos que muestra la vista de Configuración (planRangeError).
+-- =====================================================================
+
+BEGIN;
+
+-- Valida un valor del plan editado contra los planes anteriores y siguientes.
+-- p_unit: 'precio' o 'empleados', para armar el mensaje.
+CREATE OR REPLACE FUNCTION private.check_plan_range(
+  p_value NUMERIC, p_previous NUMERIC, p_next NUMERIC, p_has_later BOOLEAN, p_unit TEXT
+)
+RETURNS VOID
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+DECLARE
+  v_minimum NUMERIC := COALESCE(floor(p_previous) + 1, 1);
+  v_maximum NUMERIC := ceil(p_next) - 1;
+BEGIN
+  IF p_value IS NULL THEN
+    IF p_has_later THEN
+      IF p_unit = 'precio' THEN
+        RAISE EXCEPTION 'Este plan no puede quedar a convenir. El precio mínimo aceptado es de %', v_minimum;
+      END IF;
+      RAISE EXCEPTION 'Este plan no puede quedar sin límite. La cantidad mínima de empleados aceptada es de %', v_minimum;
+    END IF;
+    RETURN;
+  END IF;
+  IF p_value < v_minimum THEN
+    IF p_unit = 'precio' THEN
+      RAISE EXCEPTION 'El precio mínimo aceptado es de %', v_minimum;
+    END IF;
+    RAISE EXCEPTION 'La cantidad mínima de empleados aceptada es de %', v_minimum;
+  END IF;
+  IF p_next IS NOT NULL AND p_value > v_maximum THEN
+    IF p_unit = 'precio' THEN
+      RAISE EXCEPTION 'El precio máximo aceptado es de %', v_maximum;
+    END IF;
+    RAISE EXCEPTION 'La cantidad máxima de empleados aceptada es de %', v_maximum;
+  END IF;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION private.check_plan_order()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+DECLARE
+  v_has_later BOOLEAN;
+  v_prev_price NUMERIC;
+  v_next_price NUMERIC;
+  v_prev_employees NUMERIC;
+  v_next_employees NUMERIC;
+BEGIN
+  SELECT max(monthly_price), max(max_employees) INTO v_prev_price, v_prev_employees
+    FROM public.plans WHERE sort_order < NEW.sort_order;
+  SELECT count(*) > 0, min(monthly_price), min(max_employees)
+    INTO v_has_later, v_next_price, v_next_employees
+    FROM public.plans WHERE sort_order > NEW.sort_order;
+
+  PERFORM private.check_plan_range(NEW.monthly_price, v_prev_price, v_next_price, v_has_later, 'precio');
+  PERFORM private.check_plan_range(NEW.max_employees::NUMERIC, v_prev_employees, v_next_employees, v_has_later, 'empleados');
+  RETURN NULL;
+END;
+$$;
+
+-- Versión anterior de esta misma actualización (solo comparaba precios)
+DROP TRIGGER IF EXISTS plans_price_order ON public.plans;
+DROP FUNCTION IF EXISTS private.check_plan_price_order();
+
+DROP TRIGGER IF EXISTS plans_order ON public.plans;
+CREATE TRIGGER plans_order
+  AFTER INSERT OR UPDATE OF monthly_price, max_employees, sort_order ON public.plans
+  FOR EACH ROW EXECUTE FUNCTION private.check_plan_order();
+
+COMMIT;
+
+-- ####################################################################
+-- ## actualizacion_v11_monto_maximo.sql
+-- ####################################################################
+
+-- =====================================================================
+-- HR Manager · actualización v11: monto neto máximo de un pago
+-- =====================================================================
+--
+-- Requiere la actualización v10 aplicada.
+--
+-- Un pago registrado en Sueldos puede tener un monto neto de hasta
+-- 100.000.000. La vista de Sueldos y lib/api.js aplican el mismo tope; acá
+-- queda la barrera real, porque los pagos se insertan directo en la tabla.
+--
+-- Se agrega como NOT VALID: rige para todo pago nuevo o modificado, pero no
+-- rechaza la migración si ya hay pagos cargados por encima del tope. Abajo
+-- se informa cuántos son.
+-- =====================================================================
+
+BEGIN;
+
+ALTER TABLE public.payroll_records DROP CONSTRAINT IF EXISTS payroll_records_net_amount_max;
+ALTER TABLE public.payroll_records
+  ADD CONSTRAINT payroll_records_net_amount_max
+  CHECK (net_amount IS NULL OR net_amount <= 100000000) NOT VALID;
+
+DO $aviso$
+DECLARE
+  v_altos INTEGER;
+BEGIN
+  SELECT count(*) INTO v_altos FROM public.payroll_records WHERE net_amount > 100000000;
+  IF v_altos > 0 THEN
+    RAISE NOTICE 'Hay % pagos con un monto neto mayor a 100.000.000. Revisalos y, cuando estén corregidos:', v_altos;
+    RAISE NOTICE '  ALTER TABLE public.payroll_records VALIDATE CONSTRAINT payroll_records_net_amount_max;';
+  END IF;
+END
+$aviso$;
+
+COMMIT;
+
+-- ####################################################################
+-- ## actualizacion_v12_tramo_minimo.sql
+-- ####################################################################
+
+-- =====================================================================
+-- HR Manager · actualización v12: tramo mínimo de vacaciones de 7 días
+-- =====================================================================
+--
+-- Requiere la actualización v11 aplicada.
+--
+-- El artículo 154 (Ley 27.802) permite fraccionar las vacaciones siempre
+-- que ningún tramo baje de siete días corridos. Hasta ahora la regla
+-- aceptaba de 1 a 30; desde acá el piso es 7, igual que en Configuración y
+-- en lib/api.js. Las empresas que tenían un valor menor pasan a 7.
+-- =====================================================================
+
+BEGIN;
+
+UPDATE public.business_rules SET vacation_min_block = 7 WHERE vacation_min_block < 7;
+
+ALTER TABLE public.business_rules
+  DROP CONSTRAINT IF EXISTS business_rules_vacation_min_block_check;
+ALTER TABLE public.business_rules
+  ADD CONSTRAINT business_rules_vacation_min_block_check
+  CHECK (vacation_min_block BETWEEN 7 AND 30);
+
+COMMIT;
+
+-- ####################################################################
+-- ## actualizacion_v13_tramos_legales.sql
+-- ####################################################################
+
+-- =====================================================================
+-- HR Manager · actualización v13: tramos legales de vacaciones fijos
+-- =====================================================================
+--
+-- Requiere la actualización v12 aplicada.
+--
+-- El artículo 150 de la Ley 20.744 fija cuatro tramos de antigüedad que toda
+-- empresa debe tener:
+--
+--   hasta 5 años (0-60 meses)           14 días como mínimo
+--   más de 5 y hasta 10 (60-120)        21 días
+--   más de 10 y hasta 20 (120-240)      28 días
+--   más de 20 años (240 en adelante)    35 días
+--
+-- Desde acá esos tramos no se eliminan, sus límites no cambian y sus días
+-- solo pueden subir. La empresa puede agregar tramos propios después de los
+-- 240 meses (con 35 días como mínimo); el tramo de 240 se cierra donde
+-- empieza el primero de ellos.
+--
+-- Las empresas existentes se ajustan: cada tramo legal toma los días que la
+-- empresa ya daba en esa antigüedad, nunca menos que el mínimo legal, y se
+-- conservan los tramos propios que empezaban después de los 240 meses.
+-- =====================================================================
+
+BEGIN;
+
+CREATE TEMP TABLE tramos_nuevos ON COMMIT DROP AS
+WITH legal(m_from, min_days) AS (
+  VALUES (0, 14), (60, 21), (120, 28), (240, 35)
+),
+tramos AS (
+  SELECT c.id AS company_id, l.m_from,
+         GREATEST(l.min_days, COALESCE((
+           SELECT r.entitlement_days
+             FROM public.vacation_entitlement_ranges r
+            WHERE r.company_id = c.id
+              AND r.seniority_months_from <= l.m_from
+              AND (r.seniority_months_to IS NULL OR r.seniority_months_to > l.m_from)
+            ORDER BY r.seniority_months_from DESC
+            LIMIT 1), 0)) AS days
+    FROM public.companies c CROSS JOIN legal l
+  UNION ALL
+  SELECT r.company_id, r.seniority_months_from, GREATEST(35, r.entitlement_days)
+    FROM public.vacation_entitlement_ranges r
+   WHERE r.seniority_months_from > 240
+)
+SELECT company_id, m_from,
+       LEAD(m_from) OVER (PARTITION BY company_id ORDER BY m_from) AS m_to,
+       days
+  FROM tramos;
+
+DELETE FROM public.vacation_entitlement_ranges;
+INSERT INTO public.vacation_entitlement_ranges
+  (company_id, seniority_months_from, seniority_months_to, entitlement_days)
+SELECT company_id, m_from, m_to, days FROM tramos_nuevos;
+
+CREATE OR REPLACE FUNCTION private.check_vacation_range()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = ''
+AS $fn$
+DECLARE
+  v_to  INTEGER;
+  v_min INTEGER;
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    IF OLD.seniority_months_from <= 240 THEN
+      RAISE EXCEPTION 'Los tramos del artículo 150 de la Ley 20.744 no se pueden eliminar.';
+    END IF;
+    RETURN OLD;
+  END IF;
+
+  IF TG_OP = 'UPDATE'
+     AND NEW.seniority_months_from <> OLD.seniority_months_from
+     AND LEAST(OLD.seniority_months_from, NEW.seniority_months_from) <= 240 THEN
+    RAISE EXCEPTION 'El inicio de un tramo del artículo 150 de la Ley 20.744 no se puede cambiar.';
+  END IF;
+
+  SELECT l.m_to, l.min_days INTO v_to, v_min
+    FROM (VALUES (0, 60, 14), (60, 120, 21), (120, 240, 28), (240, NULL, 35))
+         AS l(m_from, m_to, min_days)
+   WHERE l.m_from = NEW.seniority_months_from;
+
+  IF v_min IS NULL THEN
+    IF NEW.seniority_months_from <= 240 THEN
+      RAISE EXCEPTION 'Los tramos propios de la empresa empiezan después de los 20 años (240 meses).';
+    END IF;
+    v_min := 35;
+  ELSIF v_to IS NOT NULL AND NEW.seniority_months_to IS DISTINCT FROM v_to THEN
+    RAISE EXCEPTION 'El tramo del artículo 150 que empieza a los % meses termina a los % meses.',
+      NEW.seniority_months_from, v_to;
+  END IF;
+
+  IF NEW.entitlement_days < v_min THEN
+    RAISE EXCEPTION 'Este tramo debe tener al menos % días corridos (artículo 150 de la Ley 20.744).', v_min;
+  END IF;
+
+  RETURN NEW;
+END;
+$fn$;
+
+DROP TRIGGER IF EXISTS vacation_ranges_legal ON public.vacation_entitlement_ranges;
+CREATE TRIGGER vacation_ranges_legal
+  BEFORE INSERT OR UPDATE OR DELETE ON public.vacation_entitlement_ranges
+  FOR EACH ROW EXECUTE FUNCTION private.check_vacation_range();
+
+COMMIT;
+
+-- ####################################################################
+-- ## actualizacion_v14_tramos_crecientes.sql
+-- ####################################################################
+
+-- =====================================================================
+-- HR Manager · actualización v14: días de vacaciones crecientes por tramo
+-- =====================================================================
+--
+-- Requiere la actualización v13 aplicada.
+--
+-- Los días crecen con la antigüedad: hasta 5 años < de 5 a 10 < de 10 a 20
+-- < más de 20 < los tramos propios que la empresa agregue después, en orden.
+-- Cada tramo debe tener más días que el anterior y menos que el siguiente.
+--
+-- Las empresas con días desordenados se corrigen subiendo cada tramo a un
+-- día más que el anterior cuando hace falta (nunca se bajan días).
+-- =====================================================================
+
+BEGIN;
+
+ALTER TABLE public.vacation_entitlement_ranges DISABLE TRIGGER vacation_ranges_legal;
+
+DO $migracion$
+DECLARE
+  r      RECORD;
+  v_comp BIGINT;
+  v_prev INTEGER;
+BEGIN
+  FOR r IN
+    SELECT id, company_id, entitlement_days
+      FROM public.vacation_entitlement_ranges
+     ORDER BY company_id, seniority_months_from
+  LOOP
+    IF v_comp IS DISTINCT FROM r.company_id THEN
+      v_comp := r.company_id;
+      v_prev := 0;
+    END IF;
+    IF r.entitlement_days <= v_prev THEN
+      UPDATE public.vacation_entitlement_ranges SET entitlement_days = v_prev + 1 WHERE id = r.id;
+      v_prev := v_prev + 1;
+    ELSE
+      v_prev := r.entitlement_days;
+    END IF;
+  END LOOP;
+END
+$migracion$;
+
+ALTER TABLE public.vacation_entitlement_ranges ENABLE TRIGGER vacation_ranges_legal;
+
+CREATE OR REPLACE FUNCTION private.check_vacation_range()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = ''
+AS $fn$
+DECLARE
+  v_to   INTEGER;
+  v_min  INTEGER;
+  v_prev INTEGER;
+  v_next INTEGER;
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    IF OLD.seniority_months_from <= 240 THEN
+      RAISE EXCEPTION 'Los tramos del artículo 150 de la Ley 20.744 no se pueden eliminar.';
+    END IF;
+    RETURN OLD;
+  END IF;
+
+  IF TG_OP = 'UPDATE'
+     AND NEW.seniority_months_from <> OLD.seniority_months_from
+     AND LEAST(OLD.seniority_months_from, NEW.seniority_months_from) <= 240 THEN
+    RAISE EXCEPTION 'El inicio de un tramo del artículo 150 de la Ley 20.744 no se puede cambiar.';
+  END IF;
+
+  SELECT l.m_to, l.min_days INTO v_to, v_min
+    FROM (VALUES (0, 60, 14), (60, 120, 21), (120, 240, 28), (240, NULL, 35))
+         AS l(m_from, m_to, min_days)
+   WHERE l.m_from = NEW.seniority_months_from;
+
+  IF v_min IS NULL THEN
+    IF NEW.seniority_months_from <= 240 THEN
+      RAISE EXCEPTION 'Los tramos propios de la empresa empiezan después de los 20 años (240 meses).';
+    END IF;
+    v_min := 35;
+  ELSIF v_to IS NOT NULL AND NEW.seniority_months_to IS DISTINCT FROM v_to THEN
+    RAISE EXCEPTION 'El tramo del artículo 150 que empieza a los % meses termina a los % meses.',
+      NEW.seniority_months_from, v_to;
+  END IF;
+
+  IF NEW.entitlement_days < v_min THEN
+    RAISE EXCEPTION 'Este tramo debe tener al menos % días corridos (artículo 150 de la Ley 20.744).', v_min;
+  END IF;
+
+  -- Los días crecen con la antigüedad
+  SELECT max(r.entitlement_days) INTO v_prev
+    FROM public.vacation_entitlement_ranges r
+   WHERE r.company_id = NEW.company_id
+     AND r.seniority_months_from < NEW.seniority_months_from
+     AND r.id IS DISTINCT FROM NEW.id;
+  IF NEW.entitlement_days <= v_prev THEN
+    RAISE EXCEPTION 'Cada tramo debe tener más días que el anterior: este necesita al menos % días.', v_prev + 1;
+  END IF;
+
+  SELECT min(r.entitlement_days) INTO v_next
+    FROM public.vacation_entitlement_ranges r
+   WHERE r.company_id = NEW.company_id
+     AND r.seniority_months_from > NEW.seniority_months_from
+     AND r.id IS DISTINCT FROM NEW.id;
+  IF NEW.entitlement_days >= v_next THEN
+    RAISE EXCEPTION 'Cada tramo debe tener menos días que el siguiente: este puede tener hasta % días.', v_next - 1;
+  END IF;
+
+  RETURN NEW;
+END;
+$fn$;
+
+COMMIT;
+
+-- ####################################################################
+-- ## actualizacion_v15_ingreso_julio.sql
+-- ####################################################################
+
+-- =====================================================================
+-- HR Manager · actualización v15: licencia completa con ingreso hasta el 1/7
+-- =====================================================================
+--
+-- Requiere la actualización v14 aplicada.
+--
+-- Quien ingresó hasta el 1 de julio inclusive del año de la licencia recibe
+-- los días completos de su tramo (14 con la escala legal del primer tramo).
+-- Hasta ahora eso dependía solo del artículo 151 (la mitad de los días
+-- hábiles del año), y por los feriados un ingreso el 1 de julio podía quedar
+-- por debajo y caer en el proporcional del artículo 153. Para ingresos
+-- posteriores sigue rigiendo el artículo 151 y, si no se cumple, el 153.
+-- Es la misma regla que vacationDaysFor en data/legal.js.
+-- =====================================================================
+
+BEGIN;
+
+CREATE OR REPLACE FUNCTION public.vacation_entitlement_days(p_employee_id BIGINT, p_year INTEGER)
+RETURNS INTEGER
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = ''
+AS $fn$
+DECLARE
+  v_emp    public.employees;
+  v_cutoff DATE;
+  v_start  DATE;
+  v_days   INTEGER;
+  v_worked INTEGER;
+  v_total  INTEGER;
+BEGIN
+  SELECT * INTO v_emp FROM public.employees WHERE id = p_employee_id;
+  IF v_emp.id IS NULL THEN RETURN 0; END IF;
+  IF v_emp.id IS DISTINCT FROM private.current_employee_id()
+     AND NOT private.in_scope(p_employee_id) THEN
+    RAISE EXCEPTION 'No podés consultar los datos de ese empleado';
+  END IF;
+
+  v_cutoff := make_date(p_year, 12, 31);
+  IF v_emp.hire_date > v_cutoff THEN RETURN 0; END IF;
+
+  -- Artículo 150: el tramo se decide sobre la fecha exacta.
+  SELECT r.entitlement_days INTO v_days
+    FROM public.vacation_entitlement_ranges r
+   WHERE r.company_id = v_emp.company_id
+     AND (
+       r.seniority_months_from = 0
+       OR v_cutoff > (v_emp.hire_date + make_interval(months => r.seniority_months_from))::DATE
+     )
+     AND (
+       r.seniority_months_to IS NULL
+       OR v_cutoff <= (v_emp.hire_date + make_interval(months => r.seniority_months_to))::DATE
+     )
+   ORDER BY r.seniority_months_from DESC
+   LIMIT 1;
+
+  v_days := COALESCE(v_days, 0);
+  IF v_days = 0 THEN RETURN 0; END IF;
+
+  -- Ingreso hasta el 1 de julio inclusive: licencia completa.
+  IF v_emp.hire_date <= make_date(p_year, 7, 1) THEN
+    RETURN v_days;
+  END IF;
+
+  -- Artículo 151: la mitad, como mínimo, de los días hábiles del año. Los
+  -- feriados no laborables no son días hábiles y quedan descontados de los
+  -- dos lados de la comparación.
+  v_start  := GREATEST(v_emp.hire_date, make_date(p_year, 1, 1));
+  v_worked := private.workdays_between(v_emp.company_id, v_start, v_cutoff);
+  v_total  := private.workdays_between(v_emp.company_id, make_date(p_year, 1, 1), v_cutoff);
+
+  IF v_worked * 2 >= v_total THEN
+    RETURN v_days;
+  END IF;
+
+  -- Artículo 153: un día de descanso por cada veinte de trabajo efectivo.
+  RETURN FLOOR(v_worked / 20.0)::INTEGER;
+END;
+$fn$;
+
+COMMIT;
+
+-- ####################################################################
+-- ## actualizacion_v16_encargados.sql
+-- ####################################################################
+
+-- =====================================================================
+-- HR Manager · actualización v16: el Encargado no gestiona Encargados
+-- =====================================================================
+--
+-- Requiere la actualización v15 aplicada.
+--
+-- Un Encargado gestiona (horarios, francos, vacaciones, sueldos, fichajes,
+-- ficha y estado) solo a los empleados de su sucursal cuyo puesto no está
+-- marcado como Encargado. A los Encargados, él incluido, los gestiona la
+-- Empresa: así nadie se asigna a sí mismo vacaciones, horarios o francos.
+--
+-- Sigue pudiendo VER a toda su sucursal (por ejemplo, en la grilla de
+-- horarios); lo que cambia es qué puede modificar.
+--
+--   · private.in_scope        lo usan todas las funciones de asignación y
+--                             resolución, así que el cambio las cubre a todas.
+--   · private.managed_employee_ids / managed_days_off_request_ids
+--                             alcance de escritura de las políticas RLS.
+--   · scoped_employee_ids     queda como alcance de lectura (toda la sucursal).
+--   · notify_supervisors      la solicitud de un Encargado le llega solo a la
+--                             Empresa, que es quien puede resolverla.
+-- =====================================================================
+
+BEGIN;
+
+-- ¿El empleado ocupa un puesto de Encargado?
+CREATE OR REPLACE FUNCTION private.employee_is_manager(p_employee_id BIGINT)
+RETURNS BOOLEAN
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT COALESCE((
+    SELECT p.is_manager
+      FROM public.employees e
+      JOIN public.job_positions p ON p.id = e.job_position_id
+     WHERE e.id = p_employee_id), FALSE)
+$$;
+
+-- ¿Quien llama puede gestionar a este empleado?
+CREATE OR REPLACE FUNCTION private.in_scope(p_employee_id BIGINT)
+RETURNS BOOLEAN
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.employees e
+    JOIN public.job_positions p ON p.id = e.job_position_id
+    WHERE e.id = p_employee_id
+      AND e.company_id = private.current_company_id()
+      AND (private.is_company()
+           OR (private.is_manager()
+               AND e.branch_id = private.current_branch_id()
+               AND NOT p.is_manager))
+  )
+$$;
+
+CREATE OR REPLACE FUNCTION private.managed_employee_ids()
+RETURNS BIGINT[]
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = ''
+AS $fn$
+  SELECT array_agg(e.id)
+  FROM public.employees e
+  JOIN public.job_positions p ON p.id = e.job_position_id
+  WHERE e.company_id = private.current_company_id()
+    AND (private.is_company()
+         OR (private.is_manager()
+             AND e.branch_id = private.current_branch_id()
+             AND NOT p.is_manager))
+$fn$;
+
+CREATE OR REPLACE FUNCTION private.managed_days_off_request_ids()
+RETURNS BIGINT[]
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = ''
+AS $fn$
+  SELECT array_agg(r.id)
+  FROM public.days_off_requests r
+  WHERE r.company_id = private.current_company_id()
+    AND r.employee_id = ANY (private.managed_employee_ids())
+$fn$;
+
+GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA private TO authenticated;
+
+-- Tablas operativas: el Encargado lee toda la sucursal y modifica solo a
+-- quienes gestiona.
+DO $$
+DECLARE t TEXT;
+BEGIN
+  FOREACH t IN ARRAY ARRAY[
+    'work_schedules', 'attendance_records', 'days_off_requests',
+    'vacation_periods', 'vacation_requests', 'payroll_records'
+  ] LOOP
+    EXECUTE format('DROP POLICY IF EXISTS "manager manages branch" ON public.%I', t);
+    EXECUTE format(
+      'CREATE POLICY "manager manages branch" ON public.%I FOR ALL TO authenticated
+         USING ((SELECT private.is_manager())
+                AND company_id = (SELECT private.current_company_id())
+                AND employee_id IN (SELECT unnest(private.managed_employee_ids())))
+         WITH CHECK ((SELECT private.is_manager())
+                AND company_id = (SELECT private.current_company_id())
+                AND employee_id IN (SELECT unnest(private.managed_employee_ids())))', t);
+    EXECUTE format('DROP POLICY IF EXISTS "manager reads branch" ON public.%I', t);
+    EXECUTE format(
+      'CREATE POLICY "manager reads branch" ON public.%I FOR SELECT TO authenticated
+         USING ((SELECT private.is_manager())
+                AND company_id = (SELECT private.current_company_id())
+                AND employee_id IN (SELECT unnest(private.scoped_employee_ids())))', t);
+  END LOOP;
+END;
+$$;
+
+DROP POLICY IF EXISTS "manager manages branch dates" ON public.days_off_request_dates;
+CREATE POLICY "manager manages branch dates" ON public.days_off_request_dates
+  FOR ALL TO authenticated
+  USING ((SELECT private.is_manager())
+         AND company_id = (SELECT private.current_company_id())
+         AND request_id IN (SELECT unnest(private.managed_days_off_request_ids())))
+  WITH CHECK ((SELECT private.is_manager())
+         AND company_id = (SELECT private.current_company_id())
+         AND request_id IN (SELECT unnest(private.managed_days_off_request_ids())));
+
+DROP POLICY IF EXISTS "manager reads branch dates" ON public.days_off_request_dates;
+CREATE POLICY "manager reads branch dates" ON public.days_off_request_dates
+  FOR SELECT TO authenticated
+  USING ((SELECT private.is_manager())
+         AND company_id = (SELECT private.current_company_id())
+         AND request_id IN (SELECT unnest(private.scoped_days_off_request_ids())));
+
+-- Fichas de empleados: lee toda la sucursal, modifica solo a quienes no son
+-- Encargados (y no puede pasar a nadie a un puesto de Encargado).
+DROP POLICY IF EXISTS "manager manages branch employees" ON public.employees;
+CREATE POLICY "manager manages branch employees" ON public.employees
+  FOR ALL TO authenticated
+  USING ((SELECT private.is_manager())
+         AND company_id = (SELECT private.current_company_id())
+         AND branch_id = (SELECT private.current_branch_id())
+         AND NOT private.position_is_manager(job_position_id))
+  WITH CHECK ((SELECT private.is_manager())
+         AND company_id = (SELECT private.current_company_id())
+         AND branch_id = (SELECT private.current_branch_id())
+         AND NOT private.position_is_manager(job_position_id));
+
+DROP POLICY IF EXISTS "manager reads branch employees" ON public.employees;
+CREATE POLICY "manager reads branch employees" ON public.employees
+  FOR SELECT TO authenticated
+  USING ((SELECT private.is_manager())
+         AND company_id = (SELECT private.current_company_id())
+         AND branch_id = (SELECT private.current_branch_id()));
+
+-- Cuentas: el Encargado solo da de baja cuentas de quienes gestiona.
+DROP POLICY IF EXISTS "manager updates branch accounts" ON public.user_accounts;
+CREATE POLICY "manager updates branch accounts" ON public.user_accounts
+  FOR UPDATE TO authenticated
+  USING ((SELECT private.is_manager())
+         AND company_id = (SELECT private.current_company_id())
+         AND role = 'employee'
+         AND employee_id IN (SELECT unnest(private.managed_employee_ids())))
+  WITH CHECK (company_id = (SELECT private.current_company_id()) AND role = 'employee');
+
+-- La solicitud de un Encargado le llega solo a la Empresa.
+CREATE OR REPLACE FUNCTION private.notify_supervisors(
+  p_company_id BIGINT, p_employee_id BIGINT, p_kind TEXT, p_title TEXT, p_body TEXT, p_link TEXT
+)
+RETURNS VOID
+LANGUAGE sql SECURITY DEFINER
+SET search_path = ''
+AS $$
+  INSERT INTO public.notifications (company_id, recipient_account_id, kind, title, body, link)
+  SELECT p_company_id, ua.id, p_kind, p_title, p_body, p_link
+  FROM public.user_accounts ua
+  WHERE ua.company_id = p_company_id
+    AND ua.is_active
+    AND ua.employee_id IS DISTINCT FROM p_employee_id
+    AND (ua.role = 'company'
+         OR (ua.role = 'manager'
+             AND NOT private.employee_is_manager(p_employee_id)
+             AND private.employee_branch(ua.employee_id) = private.employee_branch(p_employee_id)));
+$$;
 
 COMMIT;

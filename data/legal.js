@@ -99,8 +99,10 @@ export function vacationDaysFor(hireDate, vacationRanges, year = new Date().getF
   const days = matching[0]?.days ?? 0;
   if (!days) return 0;
 
-  // Artículo 151: la licencia completa exige haber prestado servicios durante
-  // la mitad, como mínimo, de los días hábiles del año calendario.
+  // Quien ingresó hasta el 1 de julio inclusive recibe la licencia completa.
+  // Después, rige el artículo 151: la mitad, como mínimo, de los días hábiles
+  // del año calendario.
+  if (hired <= new Date(year, 6, 1)) return days;
   const yearStart = new Date(year, 0, 1);
   const start = hired > yearStart ? hired : yearStart;
   const worked = workdaysBetween(start, cutoff);
@@ -119,8 +121,80 @@ export function hasMinimumHiringAge(birthDate, hireDate) {
   return hired >= addMonths(born, MIN_HIRING_AGE * 12);
 }
 
+// Error de edad mínima para marcar los campos de fecha. Con las dos fechas
+// cargadas, el error es de las dos. Con solo el nacimiento, se avisa si hoy es
+// menor: el alta se acepta igual si el ingreso es posterior a sus 18 años.
+// Devuelve null o { fields: [...nombres de campo], message }.
+export function hiringAgeError(birthDate, hireDate, today = new Date()) {
+  const born = parseDate(birthDate);
+  if (!born) return null;
+  const adult = addMonths(born, MIN_HIRING_AGE * 12);
+  const adultLabel = `${String(adult.getDate()).padStart(2, "0")}/${String(adult.getMonth() + 1).padStart(2, "0")}/${adult.getFullYear()}`;
+  const hired = parseDate(hireDate);
+  if (hired) {
+    return hired >= adult
+      ? null
+      : {
+          fields: ["birthDate", "hireDate"],
+          message: `El empleado debe tener ${MIN_HIRING_AGE} años cumplidos a su fecha de ingreso: los cumple el ${adultLabel}.`,
+        };
+  }
+  return today >= adult
+    ? null
+    : {
+        fields: ["birthDate"],
+        message: `La fecha de nacimiento es inválida, la edad del empleado es menor a ${MIN_HIRING_AGE}.`,
+      };
+}
+
 // --------------------------------------------------------------------------
 // Ley 27.802 de Modernización Laboral, publicada el 6 de marzo de 2026
+// Escala del artículo 150 en meses. Toda empresa la tiene: no se eliminan, sus
+// límites son fijos y los días solo pueden subir. Después de los 240 meses la
+// empresa puede agregar tramos propios. La base lo impone con
+// vacation_ranges_legal (actualizacion_v13_tramos_legales.sql).
+export const LEGAL_VACATION_RANGES = [
+  { monthsFrom: 0, monthsTo: 60, minDays: 14 },
+  { monthsFrom: 60, monthsTo: 120, minDays: 21 },
+  { monthsFrom: 120, monthsTo: 240, minDays: 28 },
+  { monthsFrom: 240, monthsTo: null, minDays: 35 },
+];
+export const LAST_LEGAL_RANGE_FROM = 240;
+
+// Días mínimos de un tramo: los de su tramo legal, o 35 si es propio de la
+// empresa (todos empiezan después de los 20 años).
+export function legalMinDays(range) {
+  return LEGAL_VACATION_RANGES.find((legal) => legal.monthsFrom === range.monthsFrom)?.minDays ?? 35;
+}
+
+export function isLegalRange(range) {
+  return range.monthsFrom <= LAST_LEGAL_RANGE_FROM;
+}
+
+// Completa la escala guardada con los cuatro tramos legales: el que falta toma
+// los días que la empresa daba en esa antigüedad, nunca menos que el mínimo, y
+// se conservan los tramos propios posteriores a los 20 años, encadenados. Los
+// tramos agregados llevan id de texto, así que al guardar se insertan.
+export function withLegalRanges(ranges) {
+  const extras = ranges
+    .filter((range) => range.monthsFrom > LAST_LEGAL_RANGE_FROM)
+    .sort((a, b) => a.monthsFrom - b.monthsFrom);
+  const daysAt = (months) =>
+    ranges
+      .filter((range) => range.monthsFrom <= months && (range.monthsTo === null || range.monthsTo > months))
+      .sort((a, b) => b.monthsFrom - a.monthsFrom)[0]?.days ?? 0;
+  const legal = LEGAL_VACATION_RANGES.map((legalRange) => {
+    const stored = ranges.find((range) => range.monthsFrom === legalRange.monthsFrom);
+    return {
+      id: stored?.id ?? `legal-${legalRange.monthsFrom}`,
+      monthsFrom: legalRange.monthsFrom,
+      monthsTo: legalRange.monthsTo ?? extras[0]?.monthsFrom ?? null,
+      days: Math.max(legalRange.minDays, stored?.days ?? daysAt(legalRange.monthsFrom)),
+    };
+  });
+  return [...legal, ...extras.map((range, index) => ({ ...range, monthsTo: extras[index + 1]?.monthsFrom ?? null }))];
+}
+
 // --------------------------------------------------------------------------
 // Reemplazó el artículo 154: el aviso del empleador bajó de 45 a 30 días y
 // las vacaciones se pueden fraccionar en tramos de al menos 7 días corridos.

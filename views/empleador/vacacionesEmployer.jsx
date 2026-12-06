@@ -14,7 +14,7 @@ import {
   getBusinessRules,
   vacationOutsideSeason,
 } from "../../data/businessRules";
-import { entitlementFor } from "../../lib/store";
+import { entitlementFor, canManageEmployee } from "../../lib/store";
 import { toDisplayDate } from "../../lib/format";
 import { assignVacation, resolveVacation } from "../../lib/api";
 import { vacacionesData } from "../../data/vacacionesData";
@@ -134,7 +134,7 @@ function RequestRow({ request, employee, onResolve }) {
         <StatusBadge status={request.status} />
       </td>
       <td className="whitespace-nowrap px-3 py-2.5 text-center">
-        {request.status === "Pendiente" ? (
+        {request.status === "Pendiente" && canManageEmployee(employee) ? (
           <div className="flex items-center justify-center gap-1">
             <button
               aria-label={`Aprobar vacaciones de ${employee.name}`}
@@ -403,7 +403,7 @@ export default function VacacionesEmployer() {
                     value={form.employeeId}
                   >
                     <option value="">Seleccionar empleado...</option>
-                    {vacacionesData.employees.filter((employee) => employee.status !== "Baja").map((employee) => (
+                    {vacacionesData.employees.filter((employee) => employee.status !== "Baja" && canManageEmployee(employee)).map((employee) => (
                       <option key={employee.id} value={employee.id}>
                         {employeeOptionLabel(employee)}
                       </option>

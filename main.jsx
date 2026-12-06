@@ -116,9 +116,15 @@ function homeFor(account) {
   return panel === "employer" ? "/employer" : "/employee";
 }
 
+// El Encargado tiene dos módulos: la gestión de su sucursal (/employer) y sus
+// propios datos como empleado (/employee). La configuración es una sola.
+const { "/employee/configuration": _employeeConfiguration, ...ownDataViews } = employeeViews;
+const managerViews = { ...employerViews, ...ownDataViews };
+
 function viewsFor(account) {
   const panel = panelRoleFor(account.role);
   if (panel === "admin") return adminViews;
+  if (account.role === "manager") return managerViews;
   return panel === "employer" ? employerViews : employeeViews;
 }
 

@@ -42,6 +42,20 @@ function json(body: unknown, status = 200) {
 // para no revelar cuál de los dos falló ni qué CUIL está dado de alta.
 const CREDENCIALES = "El CUIL o la contraseña son incorrectos.";
 
+function bloqueado(segundos: number) {
+  const minutos = Math.ceil(segundos / 60);
+  return json({
+    error: `Superaste los 3 intentos de ingreso. Probá de nuevo en ${minutos} ${minutos === 1 ? "minuto" : "minutos"} o recuperá tu contraseña.`,
+  }, 429);
+}
+
+function fallido(restantes: number) {
+  if (restantes <= 0) return bloqueado(15 * 60);
+  return json({
+    error: `${CREDENCIALES} Te ${restantes === 1 ? "queda 1 intento" : `quedan ${restantes} intentos`}.`,
+  }, 400);
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "Método no permitido" }, 405);
@@ -70,6 +84,17 @@ Deno.serve(async (req) => {
   if (digits.length !== 11) {
     return json({ error: "Ingresá tu CUIL, sin puntos ni guiones: son 11 dígitos." }, 400);
   }
+
+  // Máximo 3 intentos por CUIL cada 15 minutos (actualizacion_v9_intentos_login.sql).
+  // Se registra antes de verificar, así los intentos simultáneos también cuentan.
+  const ip = (req.headers.get("cf-connecting-ip") ?? req.headers.get("x-forwarded-for")?.split(",")[0] ?? "").trim() || null;
+  const { data: intento, error: intentoError } = await admin
+    .rpc("register_login_attempt", { p_identifier: digits, p_ip: ip })
+    .single();
+  if (intentoError || !intento) {
+    return json({ error: "No se pudo iniciar sesión. Probá de nuevo en un rato." }, 500);
+  }
+  if (!intento.allowed) return bloqueado(intento.retry_seconds);
 
   let email: string | null = null;
 
@@ -130,14 +155,16 @@ Deno.serve(async (req) => {
 
   // 2. Iniciar la sesión. Si no se resolvió la identificación, se responde el
   //    mismo error que ante una contraseña incorrecta.
-  if (!email) return json({ error: CREDENCIALES }, 400);
+  if (!email) return fallido(intento.remaining);
 
   const publico = createClient(supabaseUrl, anonKey, { auth: { persistSession: false } });
   const { data, error } = await publico.auth.signInWithPassword({ email, password });
 
   if (error || !data?.session) {
-    return json({ error: CREDENCIALES }, 400);
+    return fallido(intento.remaining);
   }
+
+  await admin.rpc("clear_login_attempts", { p_identifier: digits });
 
   return json({
     access_token: data.session.access_token,

@@ -18,8 +18,9 @@ import { sueldosData } from "../../data/sueldosData";
 import { usePagination } from "../../hooks/usePagination";
 import { openReceipt, registerPayroll } from "../../lib/api";
 import { fromPeriodLabel } from "../../lib/format";
-import { paymentTypeLabels } from "../../lib/store";
+import { paymentTypeLabels, canManageEmployee } from "../../lib/store";
 import Select from "../../components/Select";
+import StepperInput from "../../components/StepperInput";
 
 const tabs = ["Sueldos del Período Seleccionado", "Faltantes / Pendientes", "Historial de Liquidaciones"];
 
@@ -54,6 +55,10 @@ function toPayrollPeriod(monthValue) {
   );
   return `${monthName.charAt(0).toLocaleUpperCase("es-AR")}${monthName.slice(1)} ${year}`;
 }
+
+// Mismo tope que la restricción payroll_records_net_amount_max (actualizacion_v11_monto_maximo.sql)
+const MAX_NET_AMOUNT = 100_000_000;
+const maxAmountMessage = "El monto neto máximo aceptado es de 100.000.000.";
 
 const emptyForm = { employeeId: "", period: sueldosData.period, amount: "", paymentType: "salary" };
 
@@ -95,6 +100,7 @@ export default function SueldosEmployer() {
   const [statusFilter, setStatusFilter] = useState("");
   const [showMoreFilters, setShowMoreFilters] = useState(false);
   const [message, setMessage] = useState("");
+  const [amountError, setAmountError] = useState("");
   const [selectedPayroll, setSelectedPayroll] = useState(null);
   const receiptInput = useRef(null);
   const [saving, setSaving] = useState(false);
@@ -171,7 +177,26 @@ export default function SueldosEmployer() {
     const { name, value } = event.target;
     setForm((current) => ({ ...current, [name]: value }));
     setMessage("");
+    if (name === "amount") setAmountError("");
     if (name === "employeeId" && value) announceEmployee(value);
+  }
+
+  function stepAmount(name, next) {
+    setForm((current) => ({ ...current, [name]: String(next) }));
+    setAmountError("");
+  }
+
+  // Reemplaza el globo del navegador (vacío, menor a 1 o con decimales) por el mensaje en rojo del campo
+  function handleAmountInvalid(event) {
+    event.preventDefault();
+    const { validity } = event.target;
+    setAmountError(
+      validity.rangeOverflow
+        ? maxAmountMessage
+        : validity.stepMismatch
+          ? "El monto neto tiene que ser un número entero."
+          : "Ingresá un monto neto mayor a cero.",
+    );
   }
 
   function announceEmployee(employeeId) {
@@ -183,6 +208,7 @@ export default function SueldosEmployer() {
     setForm(emptyForm);
     setReceipt(null);
     setMessage("");
+    setAmountError("");
     if (receiptInput.current) receiptInput.current.value = "";
   }
 
@@ -208,7 +234,11 @@ export default function SueldosEmployer() {
       return;
     }
     if (!Number.isFinite(amount) || amount <= 0) {
-      setMessage("Ingresá un monto neto mayor a cero.");
+      setAmountError("Ingresá un monto neto mayor a cero.");
+      return;
+    }
+    if (amount > MAX_NET_AMOUNT) {
+      setAmountError(maxAmountMessage);
       return;
     }
     if (!receipt || receipt.type !== "application/pdf") {
@@ -299,7 +329,7 @@ export default function SueldosEmployer() {
                     value={form.employeeId}
                   >
                     <option value="">Seleccionar empleado...</option>
-                    {sueldosData.employees.map((employee) => (
+                    {sueldosData.employees.filter(canManageEmployee).map((employee) => (
                       <option
                         disabled={payrolls.some(
                           (payroll) =>
@@ -349,20 +379,21 @@ export default function SueldosEmployer() {
                 </label>
                 <label className="block text-[0.6875rem] font-semibold text-slate-700">
                   Monto Neto a Liquidar <span aria-hidden="true" className="text-red-600">*</span>
-                  <span className="hr-field mt-1 flex items-center rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 text-[0.5625rem] text-slate-500 focus-within:border-blue-500 focus-within:bg-white focus-within:ring-1 focus-within:ring-blue-500">
-                    $
-                    <input
-                      className="hr-field-inner w-full border-0 bg-transparent px-2 py-0 text-[0.5625rem] text-slate-700 focus:ring-0"
-                      inputMode="numeric"
-                      min="1"
-                      name="amount"
-                      onChange={handleFormChange}
-                      placeholder="980.000"
-                      required
-                      type="number"
-                      value={form.amount}
-                    />
-                  </span>
+                  <StepperInput
+                    className={fieldClass}
+                    error={amountError}
+                    id="payroll-amount"
+                    label="monto neto"
+                    max={MAX_NET_AMOUNT}
+                    name="amount"
+                    onChange={handleFormChange}
+                    onInvalid={handleAmountInvalid}
+                    onStep={stepAmount}
+                    placeholder="980.000"
+                    prefix="$"
+                    required
+                    value={form.amount}
+                  />
                 </label>
                 <div>
                   <span className="block text-[0.6875rem] font-semibold text-slate-700">

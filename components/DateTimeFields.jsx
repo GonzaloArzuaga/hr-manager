@@ -7,6 +7,7 @@ import { CalendarIcon, ChevronLeftIcon, ChevronRightIcon, ClockIcon } from "./ic
 // Campos de fecha, mes y hora propios del sistema. Reemplazan a los <input type="date">,
 // "month" y "time" del navegador para que todos se vean igual que los desplegables.
 // Se usan igual que un input: value, onChange, name, required, min, max y disabled.
+// DateField acepta además showToday={false} para ocultar el botón «Hoy».
 // value usa el mismo formato que los nativos: "AAAA-MM-DD", "AAAA-MM" y "HH:MM".
 
 const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
@@ -185,6 +186,7 @@ export function DateField({
   openAt,
   placeholder = "DD/MM/AAAA",
   required = false,
+  showToday = true,
   value = "",
   ...rest
 }) {
@@ -404,15 +406,17 @@ export function DateField({
             </div>
           )}
 
-          <div className="mt-2 flex items-center justify-between border-t border-slate-100 pt-2 text-[0.625rem] font-semibold">
-            <button
-              className="rounded-md px-2 py-1 text-blue-700 transition hover:bg-blue-50 disabled:text-slate-300"
-              disabled={outOfRange(today)}
-              onClick={() => choose(today)}
-              type="button"
-            >
-              Hoy
-            </button>
+          <div className="mt-2 flex items-center justify-between border-t border-slate-100 pt-2 text-[0.625rem] font-semibold empty:hidden">
+            {showToday && (
+              <button
+                className="rounded-md px-2 py-1 text-blue-700 transition hover:bg-blue-50 disabled:text-slate-300"
+                disabled={outOfRange(today)}
+                onClick={() => choose(today)}
+                type="button"
+              >
+                Hoy
+              </button>
+            )}
             {!required && value && (
               <button
                 className="rounded-md px-2 py-1 text-slate-500 transition hover:bg-slate-100"

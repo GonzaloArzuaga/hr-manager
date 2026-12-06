@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { canManageEmployee } from "../../lib/store";
 import { useExclusiveOverlay } from "../../lib/overlays";
 import { DateField, TimeField } from "../../components/DateTimeFields";
 import HolidaysWorkedCard from "../../components/cards/empleador/HolidaysWorkedCard";
@@ -536,7 +537,7 @@ export default function FichajeEmployer() {
                     value={form.employeeDbId}
                   >
                     <option value="">Seleccionar empleado...</option>
-                    {index.employees.map((employee) => (
+                    {index.employees.filter(canManageEmployee).map((employee) => (
                       <option key={employee.dbId} value={employee.dbId}>
                         {employeeOptionLabel(employee)}
                       </option>
@@ -862,7 +863,7 @@ export default function FichajeEmployer() {
                           <button
                             aria-label={row.record ? `Corregir fichaje de ${row.employee.name}` : `Cargar fichaje de ${row.employee.name}`}
                             className="rounded-md p-1.5 transition-colors hover:bg-slate-100 hover:text-slate-800 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-slate-500"
-                            disabled={Boolean(dayOffMessages[row.type])}
+                            disabled={Boolean(dayOffMessages[row.type]) || !canManageEmployee(row.employee)}
                             onClick={() => loadRow(row)}
                             title={
                               dayOffMessages[row.type]
@@ -892,7 +893,7 @@ export default function FichajeEmployer() {
                           <button
                             aria-label={`Eliminar fichaje de ${row.employee.name}`}
                             className="rounded-md p-1.5 transition-colors hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-slate-500"
-                            disabled={!row.record}
+                            disabled={!row.record || !canManageEmployee(row.employee)}
                             onClick={() => removeRecord(row)}
                             title="Eliminar"
                             type="button"

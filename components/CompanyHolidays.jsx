@@ -4,6 +4,7 @@ import { removeCompanyHoliday, saveCompanyHoliday } from "../lib/api";
 import { store } from "../lib/store";
 import { toDisplayDate } from "../lib/format";
 import { PlusIcon } from "./icons";
+import InfoTooltip from "./InfoTooltip";
 
 // Feriados que ve la organización: los nacionales, que administra el
 // administrador del sistema y se sincronizan desde el calendario oficial, y
@@ -66,18 +67,9 @@ export default function CompanyHolidays({ disabled = false, onNotice }) {
 
   return (
     <div className="border-t border-slate-100 pt-5">
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h3 className="text-sm font-bold text-slate-900">Feriados</h3>
-          <p className="mt-1 text-[0.625rem] leading-relaxed text-slate-500">
-            Los feriados nacionales los mantiene actualizados el administrador
-            del sistema desde el calendario oficial. Acá podés agregar los
-            propios de tu provincia, tu localidad o tu convenio. Los feriados
-            se marcan en los calendarios de francos y vacaciones, y se
-            descuentan de los días hábiles con que se calculan las vacaciones.
-          </p>
-        </div>
-        <div className="flex gap-1">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <h3 className="text-sm font-bold text-slate-900">Feriados</h3>
+        <div className="flex items-center gap-1">
           {años.map((valor) => (
             <button
               className={`rounded-lg border px-3 py-1.5 text-[0.5625rem] font-bold transition ${
@@ -92,6 +84,19 @@ export default function CompanyHolidays({ disabled = false, onNotice }) {
               {valor}
             </button>
           ))}
+          <div className="ml-1">
+            <InfoTooltip
+              id="holidays-information"
+              items={[
+                {
+                  content:
+                    "Los feriados nacionales los mantiene actualizados el administrador del sistema desde el calendario oficial. Acá podés agregar los propios de tu provincia, tu localidad o tu convenio. Los feriados se marcan en los calendarios de francos y vacaciones, y se descuentan de los días hábiles con que se calculan las vacaciones.",
+                },
+              ]}
+              label="Información sobre los feriados"
+              title="Información de feriados"
+            />
+          </div>
         </div>
       </div>
 

@@ -10,7 +10,7 @@ import ActiveStaffingCard from "../../components/cards/empleador/ActiveStaffingC
 import AverageTenureCard from "../../components/cards/empleador/AverageTenureCard";
 import DepartmentDistributionCard from "../../components/cards/empleador/DepartmentDistributionCard";
 import { empleadosData } from "../../data/empleadosData";
-import { MIN_HIRING_AGE, cuilValido, hasMinimumHiringAge } from "../../data/legal";
+import { cuilValido, hiringAgeError } from "../../data/legal";
 import { usePagination } from "../../hooks/usePagination";
 import {
   createEmployee,
@@ -18,7 +18,8 @@ import {
   setEmployeeStatus,
   updateEmployee,
 } from "../../lib/api";
-import { store } from "../../lib/store";
+import { toDateKey } from "../../lib/format";
+import { canManageEmployee, store } from "../../lib/store";
 import Select from "../../components/Select";
 import SuggestInput from "../../components/SuggestInput";
 
@@ -59,6 +60,45 @@ function Icon({ children, className = "h-4 w-4" }) {
   );
 }
 
+// Límites de los calendarios: nacimiento hasta 80 años atrás y no futuro;
+// ingreso desde 70 años atrás y hasta una semana adelante.
+function dateKeyFrom({ years = 0, days = 0 }) {
+  const date = new Date();
+  date.setFullYear(date.getFullYear() + years);
+  date.setDate(date.getDate() + days);
+  return toDateKey(date);
+}
+
+function dateLimits() {
+  return {
+    birthMin: dateKeyFrom({ years: -80 }),
+    birthMax: dateKeyFrom({}),
+    hireMin: dateKeyFrom({ years: -70 }),
+    hireMax: dateKeyFrom({ days: 7 }),
+  };
+}
+
+// Estilo y mensaje de los campos de fecha cuando falla la edad mínima de contratación
+const invalidDateClasses = "!border-red-400 !bg-red-50/60 ring-1 ring-red-400";
+
+function dateFieldError(ageError, fieldName, id) {
+  const invalid = Boolean(ageError?.fields.includes(fieldName));
+  return {
+    invalid,
+    props: invalid ? { "aria-invalid": true, "aria-describedby": id } : {},
+    // El mensaje va debajo del último campo marcado, para no repetirlo
+    showMessage: invalid && ageError.fields.at(-1) === fieldName,
+  };
+}
+
+function AgeErrorMessage({ id, message }) {
+  return (
+    <span className="mt-1 block text-[0.5625rem] font-medium text-red-600" id={id} role="alert">
+      {message}
+    </span>
+  );
+}
+
 function formatDate(value) {
   if (!value) return "—";
   const [year, month, day] = value.split("-");
@@ -88,6 +128,11 @@ function EditEmployeeDialog({ employee, roleOptions, departmentOptions, branchOp
   });
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const ageError = hiringAgeError(form.birthDate, form.hireDate);
+  const ageErrorId = `edit-employee-${employee.dbId}-age-error`;
+  const limits = useMemo(dateLimits, []);
+  const birthCheck = dateFieldError(ageError, "birthDate", ageErrorId);
+  const hireCheck = dateFieldError(ageError, "hireDate", ageErrorId);
 
   useEffect(() => {
     const onKey = (event) => event.key === "Escape" && onClose();
@@ -112,10 +157,8 @@ function EditEmployeeDialog({ employee, roleOptions, departmentOptions, branchOp
       setError("El CUIL no es válido: revisá los números, el dígito verificador no coincide.");
       return;
     }
-    if (!hasMinimumHiringAge(form.birthDate, form.hireDate)) {
-      setError(
-        `El empleado debe tener ${MIN_HIRING_AGE} años cumplidos a su fecha de ingreso.`,
-      );
+    if (ageError) {
+      toast.error(ageError.message);
       return;
     }
     setSaving(true);
@@ -178,10 +221,32 @@ function EditEmployeeDialog({ employee, roleOptions, departmentOptions, branchOp
             <input className={field} name="collectiveAgreement" onChange={update} placeholder="Opcional" value={form.collectiveAgreement} />
           </label>
           <label className={label}>Fecha de nacimiento *
-            <DateField className={field} defaultView="years" name="birthDate" onChange={update} required  value={form.birthDate} />
+            <DateField
+              {...birthCheck.props}
+              className={`${field} ${birthCheck.invalid ? invalidDateClasses : ""}`}
+              defaultView="years"
+              max={limits.birthMax}
+              min={limits.birthMin}
+              name="birthDate"
+              showToday={false}
+              onChange={update}
+              required
+              value={form.birthDate}
+            />
+            {birthCheck.showMessage && <AgeErrorMessage id={ageErrorId} message={ageError.message} />}
           </label>
           <label className={label}>Fecha de ingreso *
-            <DateField className={field} name="hireDate" onChange={update} required  value={form.hireDate} />
+            <DateField
+              {...hireCheck.props}
+              className={`${field} ${hireCheck.invalid ? invalidDateClasses : ""}`}
+              max={limits.hireMax}
+              min={limits.hireMin}
+              name="hireDate"
+              onChange={update}
+              required
+              value={form.hireDate}
+            />
+            {hireCheck.showMessage && <AgeErrorMessage id={ageErrorId} message={ageError.message} />}
           </label>
         </div>
         {error && <p className="mt-3 text-[0.625rem] font-medium text-red-600" role="alert">{error}</p>}
@@ -274,6 +339,11 @@ export default function EmpleadosEmployer() {
     totalPages,
   } = usePagination(visibleEmployees, pageSize);
 
+  const ageError = hiringAgeError(form.birthDate, form.hireDate);
+  const birthCheck = dateFieldError(ageError, "birthDate", "new-employee-age-error");
+  const limits = useMemo(dateLimits, []);
+  const hireCheck = dateFieldError(ageError, "hireDate", "new-employee-age-error");
+
   function handleChange(event) {
     const { name, value } = event.target;
     setForm((current) => ({ ...current, [name]: value }));
@@ -302,10 +372,8 @@ export default function EmpleadosEmployer() {
       setMessage("El CUIL no es válido: revisá los números, el dígito verificador no coincide.");
       return;
     }
-    if (!hasMinimumHiringAge(form.birthDate, form.hireDate)) {
-      setMessage(
-        `El empleado debe tener ${MIN_HIRING_AGE} años cumplidos a su fecha de ingreso.`,
-      );
+    if (ageError) {
+      toast.error(ageError.message);
       return;
     }
     const password = form.password;
@@ -527,24 +595,32 @@ export default function EmpleadosEmployer() {
                 <label className="block text-[0.6875rem] font-semibold text-slate-700">
                   Fecha de Nacimiento <span aria-hidden="true" className="text-red-600">*</span>
                   <DateField
-                    className={inputClasses()}
+                    {...birthCheck.props}
+                    className={`${inputClasses()} ${birthCheck.invalid ? invalidDateClasses : ""}`}
                     defaultView="years"
-                    max={new Date().toISOString().slice(0, 10)}
+                    max={limits.birthMax}
+                    min={limits.birthMin}
                     name="birthDate"
+                    showToday={false}
                     onChange={handleChange}
                     required
                     value={form.birthDate}
                   />
+                  {birthCheck.showMessage && <AgeErrorMessage id="new-employee-age-error" message={ageError.message} />}
                 </label>
                 <label className="block text-[0.6875rem] font-semibold text-slate-700">
                   Fecha de Ingreso <span aria-hidden="true" className="text-red-600">*</span>
                   <DateField
-                    className={inputClasses()}
+                    {...hireCheck.props}
+                    className={`${inputClasses()} ${hireCheck.invalid ? invalidDateClasses : ""}`}
+                    max={limits.hireMax}
+                    min={limits.hireMin}
                     name="hireDate"
                     onChange={handleChange}
                     required
                     value={form.hireDate}
                   />
+                  {hireCheck.showMessage && <AgeErrorMessage id="new-employee-age-error" message={ageError.message} />}
                 </label>
               </div>
               <div className="flex flex-wrap items-center justify-end gap-2">
@@ -686,7 +762,7 @@ export default function EmpleadosEmployer() {
                                   ? "bg-slate-100 text-slate-600"
                                   : "bg-amber-50 text-amber-700"
                             }`}
-                            disabled={statusUpdating === employee.id}
+                            disabled={statusUpdating === employee.id || !canManageEmployee(employee)}
                             id={`status-${employee.id}`}
                             onChange={(event) => changeStatus(employee, event.target.value)}
                             value={employee.employmentStatus}
@@ -697,6 +773,7 @@ export default function EmpleadosEmployer() {
                           </Select>
                         </td>
                         <td className="px-3 py-2.5 text-right">
+                          {canManageEmployee(employee) && (
                           <button
                             aria-label={`Editar a ${employee.name}`}
                             className="inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold text-blue-700 hover:bg-blue-50"
@@ -708,6 +785,7 @@ export default function EmpleadosEmployer() {
                             </Icon>
                             Editar
                           </button>
+                          )}
                         </td>
                       </tr>
                     ))}

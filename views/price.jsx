@@ -183,11 +183,26 @@ function PricingCard({ onSelectPlan, plan }) {
   );
 }
 
+// Mismo plazo que request_demo en la base: una solicitud por IP cada 24 h
+const DEMO_STORAGE_KEY = "hrmanager-demo-request";
+const DEMO_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+function readSentDemo() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(DEMO_STORAGE_KEY));
+    if (saved?.email && Date.now() - saved.sentAt < DEMO_WINDOW_MS) return saved;
+    localStorage.removeItem(DEMO_STORAGE_KEY);
+  } catch {
+    // Almacenamiento bloqueado o dato corrupto: se muestra el formulario
+  }
+  return null;
+}
+
 function DemoForm({ plans, selectedPlan, setSelectedPlan }) {
   const [form, setForm] = useState({ email: "", contactName: "", companyName: "" });
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
-  const [sentTo, setSentTo] = useState("");
+  const [sent, setSent] = useState(readSentDemo);
 
   function update(event) {
     setForm((current) => ({ ...current, [event.target.name]: event.target.value }));
@@ -199,8 +214,14 @@ function DemoForm({ plans, selectedPlan, setSelectedPlan }) {
     setSending(true);
     setError("");
     try {
-      await requestDemo({ ...form, planCode: selectedPlan });
-      setSentTo(form.email.trim());
+      const result = await requestDemo({ ...form, planCode: selectedPlan });
+      const saved = { email: form.email.trim(), result, sentAt: Date.now() };
+      try {
+        localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(saved));
+      } catch {
+        // Sin almacenamiento el aviso dura hasta recargar; la base igual limita por IP
+      }
+      setSent(saved);
       setForm({ email: "", contactName: "", companyName: "" });
     } catch (sendError) {
       setError(sendError.message);
@@ -213,19 +234,19 @@ function DemoForm({ plans, selectedPlan, setSelectedPlan }) {
     "w-full rounded-lg border border-transparent bg-[#eef3ff] px-4 py-3 text-sm text-slate-900 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-200";
   const labelClass = "mb-1.5 block text-sm font-medium text-slate-700";
 
-  if (sentTo) {
+  if (sent) {
     return (
       <div className="space-y-3 py-2 text-center" role="status">
         <span className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
           <Icon className="h-6 w-6" name="check" />
         </span>
-        <p className="text-base font-bold text-slate-900">¡Recibimos tu solicitud!</p>
-        <p className="text-sm leading-relaxed text-slate-600">
-          Un especialista te va a escribir a <strong>{sentTo}</strong> para coordinar la demostración.
+        <p className="text-base font-bold text-slate-900">
+          {sent.result === "updated" ? "Ya teníamos tu solicitud" : "¡Recibimos tu solicitud!"}
         </p>
-        <button className="text-sm font-semibold text-blue-800 hover:underline" onClick={() => setSentTo("")} type="button">
-          Enviar otra solicitud
-        </button>
+        <p className="text-sm leading-relaxed text-slate-600">
+          {sent.result === "updated" && "Actualizamos los datos. "}
+          Un especialista te va a escribir a <strong>{sent.email}</strong> para coordinar la demostración.
+        </p>
       </div>
     );
   }

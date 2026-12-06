@@ -17,7 +17,8 @@ const sections = [
       "Registros de asistencia: fichajes de entrada y salida.",
       "Datos de sueldos: período, tipo de pago, monto y recibos en PDF.",
       "Datos de la cuenta: credenciales de acceso (la contraseña se guarda cifrada) y notificaciones del sistema.",
-      "Datos enviados en las solicitudes de demostración: nombre, empresa y datos de contacto.",
+      "Intentos de ingreso: el CUIL, la fecha y la dirección IP de cada intento, que se guardan 15 minutos para bloquear el acceso tras 3 intentos fallidos.",
+      "Datos enviados en las solicitudes de demostración: nombre, empresa, datos de contacto y la dirección IP desde la que se envió, que se usa solo para limitar las solicitudes a una por conexión cada 24 horas.",
     ],
   },
   {
@@ -79,7 +80,7 @@ export default function Privacy() {
       intro="Esta política explica qué datos personales trata HRManager, con qué finalidad, con quién se comparten y cómo podés ejercer tus derechos."
       sections={sections}
       title="Política de privacidad"
-      updatedAt="23 de noviembre de 2026"
+      updatedAt="2 de diciembre de 2026"
     />
   );
 }
