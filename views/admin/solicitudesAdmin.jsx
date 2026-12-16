@@ -10,6 +10,7 @@ import {
   listPlans,
 } from "../../lib/api";
 import { confirmDialog, promptDialog, toast } from "../../lib/feedback";
+import { cuilValido } from "../../data/legal";
 
 const statusStyles = {
   pending: "bg-amber-50 text-amber-800 ring-amber-200",
@@ -89,6 +90,7 @@ export default function SolicitudesAdmin() {
   const [contactRequest, setContactRequest] = useState(null);
   const [contactForm, setContactForm] = useState({
     companyName: "",
+    taxId: "",
     contactName: "",
     email: "",
     planCode: "",
@@ -163,6 +165,7 @@ export default function SolicitudesAdmin() {
     setCreatedCompany(null);
     setContactForm({
       companyName: request.company_name ?? "",
+      taxId: "",
       contactName: request.contact_name ?? "",
       email: request.email ?? "",
       planCode: request.plan_code ?? "",
@@ -189,6 +192,15 @@ export default function SolicitudesAdmin() {
     event.preventDefault();
     if (!contactRequest) return;
     const shouldCreateCompany = Boolean(contactForm.planCode);
+    const taxId = contactForm.taxId.replace(/\D/g, "");
+    if (shouldCreateCompany && taxId.length !== 11) {
+      setContactError("El CUIT debe tener 11 dígitos, sin puntos ni guiones.");
+      return;
+    }
+    if (shouldCreateCompany && !cuilValido(taxId)) {
+      setContactError("El CUIT no es válido: el dígito verificador no corresponde.");
+      return;
+    }
     if (shouldCreateCompany && (!contactPassword || contactPassword.length < 8 || !/[^A-Za-z0-9]/.test(contactPassword))) {
       setContactError("La contraseña provisoria debe tener al menos 8 caracteres y un carácter especial.");
       return;
@@ -201,6 +213,7 @@ export default function SolicitudesAdmin() {
       if (shouldCreateCompany && !company) {
         const result = await adminCreateCompany({
           legalName: contactForm.companyName.trim(),
+          taxId,
           employerName: contactForm.contactName.trim(),
           employerEmail: contactForm.email.trim(),
           password: contactPassword,
@@ -542,6 +555,23 @@ export default function SolicitudesAdmin() {
                         required
                         value={contactForm.companyName}
                       />
+                    </label>
+                    <label className="block text-[0.625rem] font-semibold text-slate-700">
+                      CUIT <span aria-hidden="true" className="text-red-600">*</span>
+                      <input
+                        className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-2 text-[0.625rem] font-normal text-slate-800 focus:border-blue-500 focus:bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                        inputMode="numeric"
+                        maxLength="11"
+                        name="taxId"
+                        onChange={updateContactForm}
+                        disabled={Boolean(createdCompany)}
+                        placeholder="30711234566"
+                        required
+                        value={contactForm.taxId}
+                      />
+                      <span className="mt-1 block font-normal text-[0.5625rem] leading-relaxed text-slate-500">
+                        Once dígitos, sin puntos ni guiones. Es la credencial con la que la cuenta Empresa ingresa al sistema.
+                      </span>
                     </label>
                     <label className="block text-[0.625rem] font-semibold text-slate-700">
                       Email del empleador <span aria-hidden="true" className="text-red-600">*</span>
